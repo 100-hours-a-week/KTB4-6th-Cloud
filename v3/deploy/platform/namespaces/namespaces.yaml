@@ -1,0 +1,23 @@
+# 서비스 Namespace (3번 아키텍처 설계 2.3절)
+# - readiness gate 주입 label: LBC가 ALB 대상 Pod에 조건을 넣는다(7번 트래픽 설계 2.3절)
+# - Pod Security Admission baseline: 특권 컨테이너, 호스트 네트워크 같은 위험한 설정을 거부한다(9번 8장)
+# - Prune=false: Git에서 지워도 Namespace 안의 모든 리소스가 함께 지워지지 않게 한다(8번 3.5절). 지울 때는 사람이 지운다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prod
+  labels:
+    elbv2.k8s.aws/pod-readiness-gate-inject: enabled
+    pod-security.kubernetes.io/enforce: baseline
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: staging
+  labels:
+    elbv2.k8s.aws/pod-readiness-gate-inject: enabled
+    pod-security.kubernetes.io/enforce: baseline
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false

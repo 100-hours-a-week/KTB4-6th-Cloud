@@ -1,0 +1,31 @@
+# requests를 빠뜨린 컨테이너에 넣는 기본값 (6번 워크로드 운영 설계 2.3절)
+# - 가장 작은 워크로드 수준(0.25 vCPU, 512Mi)
+# - 2.1절 규칙대로 메모리는 requests와 limits를 같게, CPU는 requests만 둔다
+# - 안전장치일 뿐이고, 워크로드마다 값 파일에 직접 적는 것이 원칙이다
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-resources
+  namespace: prod
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 250m
+        memory: 512Mi
+      default:
+        memory: 512Mi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-resources
+  namespace: staging
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 250m
+        memory: 512Mi
+      default:
+        memory: 512Mi

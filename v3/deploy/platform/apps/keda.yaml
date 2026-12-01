@@ -1,0 +1,47 @@
+# KEDA (6번 워크로드 운영 설계 3장). ScaledObject는 3단계 서비스 값 파일에서 쓴다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keda
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: https://kedacore.github.io/charts
+      chart: keda
+      targetRevision: 2.21.1
+      helm:
+        releaseName: keda
+        valueFiles:
+          - $values/v3/deploy/platform/values/keda.yaml
+    # 값 파일은 이 저장소에서 읽는다
+    - repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: keda
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # CRD가 커서 client-side apply의 어노테이션 크기 한도(256KiB)를 넘는다
+      - ServerSideApply=true
+      # ignoreDifferences의 필드는 동기화할 때도 덮어쓰지 않는다
+      - RespectIgnoreDifferences=true
+  # KEDA가 스스로 인증서를 만들어 caBundle을 채운다
+  ignoreDifferences:
+    - group: apiregistration.k8s.io
+      kind: APIService
+      jsonPointers:
+        - /spec/caBundle
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle

@@ -1,0 +1,38 @@
+# cert-manager (설계 밖 추가, 2단계 구축 중 결정). LBC 웹훅 인증서를 만들고 caBundle을 넣는다.
+# LBC 차트는 렌더링할 때마다 새 CA를 만드는데, Argo CD는 기존 Secret을 조회(lookup)하지 못해
+# 웹훅 caBundle과 Secret이 어긋난다. 인증서를 렌더링 밖(cert-manager)에서 관리해 이 문제를 없앤다.
+# wave 1: LBC(wave 2)의 Certificate, Issuer보다 CRD와 웹훅이 먼저 있어야 한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cert-manager
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: https://charts.jetstack.io
+      chart: cert-manager
+      targetRevision: v1.21.3
+      helm:
+        releaseName: cert-manager
+        valueFiles:
+          - $values/v3/deploy/platform/values/cert-manager.yaml
+    # 값 파일은 이 저장소에서 읽는다
+    - repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # CRD가 커서 client-side apply의 어노테이션 크기 한도(256KiB)를 넘는다
+      - ServerSideApply=true

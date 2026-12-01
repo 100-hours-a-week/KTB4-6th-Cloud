@@ -1,0 +1,25 @@
+# wave 3: EC2NodeClass와 NodePool (5번 노드 설계 4.2절). Karpenter CRD(wave 2)가 있어야 반영된다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nodepools
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+    targetRevision: main
+    path: v3/deploy/platform/nodepools
+  destination:
+    server: https://kubernetes.default.svc
+    # 대상 Namespace를 비우면 AppProject 허용 목록과 맞지 않아 InvalidSpecError가 난다.
+    # 클러스터 전체 리소스는 이 값을 무시하고, Namespace가 적힌 리소스는 적힌 곳에 반영된다.
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

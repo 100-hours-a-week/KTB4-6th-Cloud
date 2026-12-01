@@ -1,0 +1,34 @@
+# cert-manager 값 (설계 밖 추가, LBC 웹훅 인증서용)
+crds:
+  # CRD를 차트로 함께 설치한다. 앱을 지워도 CRD와 인증서는 남긴다(기본값).
+  enabled: true
+  keep: true
+
+# 설치 확인용 Job(Helm hook)은 Argo CD에서 PostSync hook이 되어 동기화를 늦추기만 한다. 끈다.
+startupapicheck:
+  enabled: false
+
+# 컨트롤러, 웹훅, cainjector 모두 platform 노드에 둔다
+nodeSelector:
+  worker-group: platform
+tolerations:
+  - key: worker-group
+    operator: Equal
+    value: platform
+    effect: NoSchedule
+webhook:
+  nodeSelector:
+    worker-group: platform
+  tolerations:
+    - key: worker-group
+      operator: Equal
+      value: platform
+      effect: NoSchedule
+cainjector:
+  nodeSelector:
+    worker-group: platform
+  tolerations:
+    - key: worker-group
+      operator: Equal
+      value: platform
+      effect: NoSchedule

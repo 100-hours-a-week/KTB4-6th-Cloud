@@ -1,0 +1,22 @@
+# 루트 Application (8번 배포 설계 7.2절, app-of-apps)
+# 부트스트랩 스크립트가 처음 한 번 직접 등록한다. 이후에는 apps/의 Application, AppProject를 Argo CD가 Git에서 만든다.
+# targetRevision은 검증 중에만 작업 브랜치를 가리키고, 검증이 끝나면 apps/의 값과 함께 main으로 바꾼다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  # 루트를 지워도 하위 Application과 도구가 함께 지워지지 않게 finalizer를 두지 않는다
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+    targetRevision: main
+    path: v3/deploy/platform/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

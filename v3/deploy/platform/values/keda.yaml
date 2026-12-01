@@ -1,0 +1,8 @@
+# KEDA 값 (6번 워크로드 운영 설계 3장)
+nodeSelector:
+  worker-group: platform
+tolerations:
+  - key: worker-group
+    operator: Equal
+    value: platform
+    effect: NoSchedule

@@ -1,0 +1,50 @@
+# NodePool api: BE REST API, FE, AI 채팅. On-Demand, ARM. 설계 상한 16 vCPU
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: api
+spec:
+  template:
+    metadata:
+      labels:
+        worker-group: api
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+      # 이 그룹의 toleration을 적은 Pod만 들어온다(4.1절)
+      taints:
+        - key: worker-group
+          value: api
+          effect: NoSchedule
+      # 인스턴스 범위(6.2절). 범위 안에서 Karpenter가 가장 싼 조합을 고른다
+      requirements:
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: [c, m]
+        - key: karpenter.k8s.aws/instance-generation
+          operator: Gt
+          values: ["6"]
+        - key: karpenter.k8s.aws/instance-size
+          operator: In
+          values: [large, xlarge, 2xlarge]
+        - key: kubernetes.io/arch
+          operator: In
+          values: [arm64]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: [on-demand]
+      # 노드 수명(7.3절)
+      expireAfter: 720h
+      # 비우기 최대 대기 시간(7.2절). 지나면 PDB와 관계없이 강제로 비운다
+      terminationGracePeriod: 30m
+  # 합치기와 교체 속도(7.1절, 7.2절)
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+    budgets:
+      - nodes: "20%"
+  # 자원 상한(7.5절). 이번 구축은 실수로 늘어날 때의 비용을 막으려고 설계값보다 낮춘다
+  limits:
+    cpu: "8"

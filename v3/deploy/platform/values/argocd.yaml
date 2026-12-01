@@ -1,0 +1,37 @@
+# Argo CD 값 (8번 배포 설계 2장, 7.2절). 부트스트랩 스크립트와 apps/argocd.yaml이 같은 파일을 쓴다.
+global:
+  # 운영 도구는 platform 노드에만 둔다(5번 노드 설계 4.1절)
+  nodeSelector:
+    worker-group: platform
+  tolerations:
+    - key: worker-group
+      operator: Equal
+      value: platform
+      effect: NoSchedule
+
+# GitHub 로그인(9번 7.4절)은 prod ALB가 생긴 뒤 켠다. 그 전에는 admin 계정으로 포트 포워딩해 접속한다.
+dex:
+  enabled: false
+
+configs:
+  cm:
+    # app-of-apps에서 wave 순서를 지키려면 Application의 Health를 계산해야 한다.
+    # Argo CD는 1.8부터 기본으로 계산하지 않아, 하위 Application이 Healthy가 되기 전에 다음 wave로 넘어간다.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil and obj.status.health ~= nil then
+        hs.status = obj.status.health.status
+        if obj.status.health.message ~= nil then
+          hs.message = obj.status.health.message
+        end
+      end
+      return hs
+  # Karpenter 차트는 OCI 저장소에만 있어 OCI Helm 저장소로 등록한다
+  repositories:
+    karpenter:
+      name: karpenter
+      type: helm
+      url: public.ecr.aws/karpenter
+      enableOCI: "true"

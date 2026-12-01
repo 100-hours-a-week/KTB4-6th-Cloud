@@ -1,0 +1,21 @@
+# Karpenter 값 (5번 노드 설계 3장, 8번 7.3절)
+settings:
+  clusterName: meety-v3
+  # Terraform이 만든 중단 알림 SQS 큐 (Spot 회수, 예정된 유지 보수)
+  interruptionQueue: meety-v3-karpenter
+
+serviceAccount:
+  # Terraform의 Pod Identity 연결(kube-system/karpenter)과 이름을 맞춘다
+  name: karpenter
+
+# 차트 기본값(Karpenter가 만든 노드를 피함, AZ 분산 2개)은 유지하고 platform 노드만 더한다
+nodeSelector:
+  kubernetes.io/os: linux
+  worker-group: platform
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+  - key: worker-group
+    operator: Equal
+    value: platform
+    effect: NoSchedule

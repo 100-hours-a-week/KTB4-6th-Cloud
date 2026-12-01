@@ -1,0 +1,36 @@
+# Argo CD 자신 (8번 7.2절). 부트스트랩 스크립트가 처음 설치하고, 이후 업그레이드는 이 파일의 PR로 한다. 차트 버전을 바꾸면 v3/scripts/argocd-bootstrap.sh도 함께 바꾼다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    # 루트 Application에서 이 파일을 지워도 Argo CD 자신은 지우지 않는다
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  project: platform
+  sources:
+    - repoURL: https://argoproj.github.io/argo-helm
+      chart: argo-cd
+      targetRevision: 10.20.0
+      helm:
+        releaseName: argocd
+        valueFiles:
+          - $values/v3/deploy/platform/values/argocd.yaml
+    # 값 파일은 이 저장소에서 읽는다
+    - repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # CRD가 커서 client-side apply의 어노테이션 크기 한도(256KiB)를 넘는다
+      - ServerSideApply=true
+

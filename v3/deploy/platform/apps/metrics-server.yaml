@@ -1,0 +1,36 @@
+# metrics-server (6번 3장). kubectl top과 CPU 기준 확장이 이 값을 쓴다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metrics-server
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: https://kubernetes-sigs.github.io/metrics-server
+      chart: metrics-server
+      targetRevision: 3.14.0
+      helm:
+        releaseName: metrics-server
+        valueFiles:
+          - $values/v3/deploy/platform/values/metrics-server.yaml
+    # 값 파일은 이 저장소에서 읽는다
+    - repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # CRD가 커서 client-side apply의 어노테이션 크기 한도(256KiB)를 넘는다
+      - ServerSideApply=true
+

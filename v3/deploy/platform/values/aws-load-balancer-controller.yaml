@@ -1,0 +1,22 @@
+# AWS Load Balancer Controller 값 (7번 트래픽 설계 2장)
+# Terraform 값(클러스터 이름, VPC ID)은 여기에 적는다(8번 7.3절). Terraform에서 바뀌면 함께 고친다.
+clusterName: meety-v3
+region: ap-northeast-2
+# 노드의 IMDS 응답 한도가 1이라 Pod에서 VPC ID를 조회하지 못한다. 직접 적는다.
+vpcId: vpc-0a9edb2362653441f
+
+# 웹훅 인증서를 cert-manager가 만들고 caBundle도 cert-manager(cainjector)가 넣는다.
+# 차트 기본값(genCA)은 렌더링마다 CA가 바뀌어 Argo CD에서 Secret과 caBundle이 어긋난다.
+enableCertManager: true
+
+serviceAccount:
+  # Terraform의 Pod Identity 연결(kube-system/aws-load-balancer-controller)과 이름을 맞춘다
+  name: aws-load-balancer-controller
+
+nodeSelector:
+  worker-group: platform
+tolerations:
+  - key: worker-group
+    operator: Equal
+    value: platform
+    effect: NoSchedule

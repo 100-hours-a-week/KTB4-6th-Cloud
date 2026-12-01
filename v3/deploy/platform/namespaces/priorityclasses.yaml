@@ -1,0 +1,19 @@
+# 노드가 모자라면 prod Pod가 staging Pod를 밀어내고 먼저 뜬다 (9번 보안과 격리 설계 3장)
+# - platform 컨트롤러는 Kubernetes 기본값 system-cluster-critical을 쓴다
+# - 값 파일에서 Pod마다 priorityClassName을 적는다(3단계 meety-app 차트)
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: meety-prod
+value: 100000
+preemptionPolicy: PreemptLowerPriority
+description: prod 서비스 Pod. 자리가 없으면 staging Pod를 밀어낸다.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: meety-staging
+value: 1000
+# staging Pod는 다른 Pod를 밀어내지 않는다
+preemptionPolicy: Never
+description: staging 서비스 Pod. prod가 자리를 원하면 먼저 내려간다.

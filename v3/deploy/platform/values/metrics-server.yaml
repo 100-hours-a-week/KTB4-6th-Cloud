@@ -1,0 +1,12 @@
+# metrics-server 값. 확장(HPA, KEDA의 CPU 기준)이 이 값을 읽으므로 2개를 두고 1개는 항상 남긴다.
+replicas: 2
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+nodeSelector:
+  worker-group: platform
+tolerations:
+  - key: worker-group
+    operator: Equal
+    value: platform
+    effect: NoSchedule

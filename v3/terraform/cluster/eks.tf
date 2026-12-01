@@ -70,6 +70,10 @@ module "eks" {
         role_arn        = module.vpc_cni_pod_identity.iam_role_arn
         service_account = "aws-node"
       }]
+      # NetworkPolicy를 실제로 적용하는 노드 에이전트를 켠다(8번 7.1절, 9번 4장). 끄면 NetworkPolicy가 저장만 되고 막지 않는다.
+      configuration_values = jsonencode({
+        enableNetworkPolicy = "true"
+      })
     }
     eks-pod-identity-agent = {
       before_compute = true

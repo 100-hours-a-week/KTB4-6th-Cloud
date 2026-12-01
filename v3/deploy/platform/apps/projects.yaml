@@ -1,0 +1,74 @@
+# AppProject 3개 (9번 보안과 격리 설계 7.6절)
+# - platform: 도구와 클러스터 전체 리소스(Namespace, CRD, PriorityClass)를 만든다
+# - prod, staging: 자기 Namespace에만 반영하고, 클러스터 전체 리소스는 만들지 못한다
+# - AppProject는 Git 저장소 단위까지만 제한한다. 경로(envs/prod 등) 제한은 CODEOWNERS 리뷰로 한다.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Argo CD 자신, 클러스터 컨트롤러, Namespace, NodePool
+  sourceRepos:
+    - https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+    - https://argoproj.github.io/argo-helm
+    - https://aws.github.io/eks-charts
+    - public.ecr.aws/karpenter
+    - https://kedacore.github.io/charts
+    - https://kubernetes-sigs.github.io/metrics-server
+    - https://charts.external-secrets.io
+    - https://charts.jetstack.io
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+    - server: https://kubernetes.default.svc
+      namespace: keda
+    - server: https://kubernetes.default.svc
+      namespace: external-secrets
+    - server: https://kubernetes.default.svc
+      namespace: cert-manager
+    # 환경 Namespace의 LimitRange(6번 2.3절)를 platform이 만든다
+    - server: https://kubernetes.default.svc
+      namespace: prod
+    - server: https://kubernetes.default.svc
+      namespace: staging
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: prod 서비스 워크로드 (envs/prod, charts)
+  sourceRepos:
+    - https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: prod
+  # 비워 두면 클러스터 전체 리소스를 만들 수 없다
+  clusterResourceWhitelist: []
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: staging
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: staging 서비스 워크로드 (envs/staging, charts)
+  sourceRepos:
+    - https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: staging
+  clusterResourceWhitelist: []

@@ -1,0 +1,39 @@
+# EC2NodeClass: 세 NodePool이 함께 쓰는 EC2 생성 방식 (5번 노드 설계 4.2절)
+# Terraform 값(노드 역할, discovery 태그)은 여기에 적는다(8번 7.3절). Terraform에서 바뀌면 함께 고친다.
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: default
+spec:
+  # Terraform karpenter 모듈이 만든 노드 역할. Karpenter가 인스턴스 프로파일을 만든다.
+  role: meety-v3-karpenter-node
+  # AMI 버전을 고정해 사람이 올릴 때만 노드가 교체되게 한다(7.4절). platform 노드 그룹과 같은 버전이다.
+  amiSelectorTerms:
+    - alias: al2023@v20261119
+  # EKS 전용 서브넷(10.1.64.0/20, 10.1.80.0/20)과 노드 보안 그룹
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: meety-v3
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: meety-v3
+  # IMDSv2 필수, 응답 한도 1: Pod가 노드 역할 자격 증명을 쓰지 못하게 한다(9번 5.3절)
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpPutResponseHopLimit: 1
+    httpTokens: required
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 20Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+  # Terraform default_tags가 닿지 않으므로 EC2, EBS, ENI에 직접 붙인다
+  tags:
+    Service: meety
+    Project: meety
+    Version: v3
+    Env: shared
+    ManagedBy: karpenter

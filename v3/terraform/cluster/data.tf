@@ -20,3 +20,8 @@ data "aws_subnet" "v2_public" {
     Name = "${local.v2_prefix}-public-${substr(each.value, -1, 1)}"
   }
 }
+
+# GitHub Actions OIDC 공급자. 계정에 하나만 둘 수 있어 V1에서 만든 것을 읽기만 한다(V2와 같다)
+data "aws_iam_openid_connect_provider" "github" {
+  url = "https://token.actions.githubusercontent.com"
+}

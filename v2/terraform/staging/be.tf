@@ -97,6 +97,11 @@ resource "aws_ecs_task_definition" "be" {
       { name = "KAKAO_CLIENT_SECRET", valueFrom = "${local.param_arn_prefix}/be/KAKAO_CLIENT_SECRET" },
       { name = "KAKAO_ADMIN_KEY", valueFrom = "${local.param_arn_prefix}/be/KAKAO_ADMIN_KEY" },
       { name = "INTERNAL_API_KEY", valueFrom = "${local.param_arn_prefix}/be/INTERNAL_API_KEY" },
+      # RabbitMQ 접속 정보는 기존 BE 파라미터를 참조하며 태스크 시작 시 주입한다.
+      { name = "RABBITMQ_HOST", valueFrom = "${local.param_arn_prefix}/be/RABBITMQ_HOST" },
+      { name = "RABBITMQ_USERNAME", valueFrom = "${local.param_arn_prefix}/be/RABBITMQ_USERNAME" },
+      { name = "RABBITMQ_PASSWORD", valueFrom = "${local.param_arn_prefix}/be/RABBITMQ_PASSWORD" },
+      { name = "RABBITMQ_VHOST", valueFrom = "${local.param_arn_prefix}/be/RABBITMQ_VHOST" },
       ], var.be_db_read_enabled ? [
       { name = "DB_READ_USERNAME", valueFrom = "${local.param_arn_prefix}/db/DB_READ_USER" },
       { name = "DB_READ_PASSWORD", valueFrom = "${local.param_arn_prefix}/db/DB_READ_PASSWORD" },

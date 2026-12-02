@@ -60,3 +60,12 @@ variable "public_access_cidrs" {
   type        = list(string)
   default     = []
 }
+
+variable "gha_ecr_push_be_subjects" {
+  description = "meety/be push 역할을 쓸 수 있는 GitHub Actions 실행 위치 (BE 저장소의 dev, main 브랜치). 이름이 바뀌어도 유지되는 ID 형식을 쓴다(V2와 같은 형식)"
+  type        = list(string)
+  default = [
+    "repo:100-hours-a-week@167328634/KTB4-6th-BE@1344634945:ref:refs/heads/dev",
+    "repo:100-hours-a-week@167328634/KTB4-6th-BE@1344634945:ref:refs/heads/main",
+  ]
+}

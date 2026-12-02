@@ -52,3 +52,13 @@ output "bastion_connect" {
   description = "접속용 EC2에 들어가는 명령. ASG가 교체하면 인스턴스 ID가 바뀌어 태그로 찾는다"
   value       = "aws ssm start-session --region ${var.region} --target $(aws ec2 describe-instances --region ${var.region} --filters Name=tag:Name,Values=${local.name_prefix}-bastion Name=instance-state-name,Values=running --query 'Reservations[0].Instances[0].InstanceId' --output text)"
 }
+
+output "ecr_be_repository_url" {
+  description = "BE 이미지 저장소 주소. BE CI의 push 대상과 v3/deploy의 이미지 주소에 쓴다"
+  value       = aws_ecr_repository.be.repository_url
+}
+
+output "gha_ecr_push_be_role_arn" {
+  description = "BE CI가 ECR에 push할 때 쓰는 역할. BE 저장소 시크릿(AWS_ECR_PUSH_ROLE_ARN)에 넣는다"
+  value       = aws_iam_role.gha_ecr_push_be.arn
+}

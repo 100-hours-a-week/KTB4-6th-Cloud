@@ -55,6 +55,12 @@ variable "platform_instance_type" {
   default     = "m7g.large"
 }
 
+variable "data_instance_type" {
+  description = "data 관리형 노드 그룹(AZ별 1대) 타입. 3단계는 staging 데이터 저장소만 올려 m7g.large로 둔다(10번 데이터 설계 3.1절)"
+  type        = string
+  default     = "m7g.large"
+}
+
 variable "public_access_cidrs" {
   description = "클러스터 API 공개 접근을 허용할 담당자 IP(/32). 비워 두면 비공개만 둔다 (5단계 4번 6.3절: 구축 초기와 비상 시에만 잠시 켠다)"
   type        = list(string)

@@ -1,0 +1,23 @@
+# 데이터 저장소용 EBS gp3 StorageClass (5단계 10번 데이터 설계 3.2절)
+# - WaitForFirstConsumer: Pod가 놓일 노드(AZ)가 정해진 뒤 그 AZ에 볼륨을 만든다. 볼륨이 엉뚱한 AZ에 먼저 생기는 것을 막는다.
+# - Retain: PVC나 저장소 정의를 지워도 EBS 볼륨은 남긴다. 남은 볼륨 정리는 사람이 확인하고 한다.
+# - 기본 StorageClass로 지정하지 않는다. 저장소 정의에서 storageClassName: gp3를 직접 적는다.
+#   (EKS가 만든 gp2는 기본 표시 없이 그대로 둔다)
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+parameters:
+  type: gp3
+  # 기본 성능(3,000 IOPS, 125MiB/s)으로 시작한다. 늘릴 때는 볼륨마다 바꾼다
+  encrypted: "true"
+  fsType: ext4
+  # EBS 볼륨에도 공통 태그를 붙인다 (Service=meety 필수 규칙)
+  tagSpecification_1: "Service=meety"
+  tagSpecification_2: "Project=meety"
+  tagSpecification_3: "Version=v3"
+  tagSpecification_4: "ManagedBy=ebs-csi"

@@ -105,7 +105,7 @@ module "eks" {
     }
   }
 
-  eks_managed_node_groups = {
+  eks_managed_node_groups = merge({
     # 운영 도구(Karpenter, Argo CD, LBC, CoreDNS 등)만 올리는 고정 노드. AZ마다 1대(5번 3장, 6.3절)
     platform = {
       name            = "${local.name_prefix}-platform"
@@ -134,7 +134,42 @@ module "eks" {
 
       launch_template_tags = local.common_tags
     }
-  }
+    },
+    # 데이터 저장소(MySQL, Redis, RabbitMQ) 전용 노드 (10번 데이터 설계 3.1절). AZ마다 노드 그룹을 하나씩 둔다.
+    # - EBS 볼륨은 만든 AZ에서만 붙는다. 노드 그룹 하나가 두 AZ에 걸치면 교체나 재시작 때 두 대가 한 AZ에 뜰 수 있고,
+    #   그러면 다른 AZ 볼륨을 쓰는 Pod가 Pending이 된다. 그래서 그룹마다 서브넷을 하나만 준다(설계는 그룹 1개, 구축 때 변경).
+    # - label과 taint는 두 그룹이 같다. Pod는 worker-group=data만 보고, AZ는 볼륨이 정한다.
+    # - 3단계는 staging만 올리므로 그룹마다 1대(설계와 같은 m7g.large, On-Demand).
+    { for az, subnet in aws_subnet.eks : "data-${local.az_suffix[az]}" => {
+      name            = "${local.name_prefix}-data-${local.az_suffix[az]}"
+      use_name_prefix = false
+
+      subnet_ids = [subnet.id]
+
+      ami_type       = "AL2023_ARM_64_STANDARD"
+      instance_types = [var.data_instance_type]
+      capacity_type  = "ON_DEMAND"
+
+      min_size     = 1
+      max_size     = 1
+      desired_size = 1
+
+      labels = { "worker-group" = "data" }
+      taints = {
+        data = { key = "worker-group", value = "data", effect = "NO_SCHEDULE" }
+      }
+
+      iam_role_attach_cni_policy = false
+      iam_role_additional_policies = {
+        ssm = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      }
+
+      # 버전 업데이트 때 EKS는 같은 AZ에 새 노드를 먼저 띄운 뒤 기존 노드를 비운다. 데이터 노드 교체 순서(Replica 쪽 먼저)는 사람이 정한다
+      update_config = { max_unavailable = 1 }
+
+      launch_template_tags = local.common_tags
+    } }
+  )
 }
 
 # Karpenter의 AWS 쪽 리소스: 컨트롤러 역할(Pod Identity), 노드 역할과 access entry, 중단 알림 큐

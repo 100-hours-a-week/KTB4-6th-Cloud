@@ -1,0 +1,25 @@
+# wave 1: StorageClass (10번 3.2절). 데이터 저장소(3단계 envs/staging)가 PVC를 만들기 전에 있어야 한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+    targetRevision: main
+    path: v3/deploy/platform/storage
+  destination:
+    server: https://kubernetes.default.svc
+    # 클러스터 전체 리소스만 있지만, AppProject 허용 목록과 맞추려고 Namespace를 적는다(namespaces 앱과 같은 이유)
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      # StorageClass는 지워도 볼륨은 남지만(Retain), 실수로 지워지지 않게 prune하지 않는다
+      prune: false
+      selfHeal: true

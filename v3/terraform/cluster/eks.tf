@@ -140,8 +140,11 @@ module "eks" {
     #   그러면 다른 AZ 볼륨을 쓰는 Pod가 Pending이 된다. 그래서 그룹마다 서브넷을 하나만 준다(설계는 그룹 1개, 구축 때 변경).
     # - label과 taint는 두 그룹이 같다. Pod는 worker-group=data만 보고, AZ는 볼륨이 정한다.
     # - 3단계는 staging만 올리므로 그룹마다 1대(설계와 같은 m7g.large, On-Demand).
+    # - 이름 끝에 인스턴스 크기를 붙인다(예: meety-v3-data-a-medium). 모듈은 노드 그룹을 새로 만든 뒤 기존 그룹을 지우는데
+    #   (create_before_destroy), 이름이 같으면 새 그룹을 만들 수 없다. 크기를 바꾸면 이름도 바뀌어 새 그룹이 먼저 뜬다.
+    #   같은 크기에서 계열만 바꾸면(예: m7g.medium → t4g.medium) 이름이 같아 실패하므로 그때는 이름 규칙을 다시 본다.
     { for az, subnet in aws_subnet.eks : "data-${local.az_suffix[az]}" => {
-      name            = "${local.name_prefix}-data-${local.az_suffix[az]}"
+      name            = "${local.name_prefix}-data-${local.az_suffix[az]}-${split(".", var.data_instance_type)[1]}"
       use_name_prefix = false
 
       subnet_ids = [subnet.id]

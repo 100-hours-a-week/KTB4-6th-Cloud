@@ -56,9 +56,9 @@ variable "platform_instance_type" {
 }
 
 variable "data_instance_type" {
-  description = "data 관리형 노드 그룹(AZ별 1대) 타입. 3단계는 staging 데이터 저장소만 올려 m7g.large로 둔다(10번 데이터 설계 3.1절)"
+  description = "data 관리형 노드 그룹(AZ별 1대) 타입. 설계값은 m7g.large(10번 데이터 설계 3.1절)이고, 구축 확인 기간에는 m7g.medium(1 vCPU, 4GiB)으로 줄인다. 노드당 Pod가 8개(DaemonSet 4개 포함)로 제한돼, 데이터 Pod가 Pending이 되거나 메모리가 모자라면 m7g.large로 올린다"
   type        = string
-  default     = "m7g.large"
+  default     = "m7g.medium"
 }
 
 variable "public_access_cidrs" {

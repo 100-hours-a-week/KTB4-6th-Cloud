@@ -24,16 +24,18 @@ V3=/meety/v3/staging
 TAGS='[{"Key":"Service","Value":"meety"},{"Key":"Project","Value":"meety"},{"Key":"Version","Value":"v3"},{"Key":"Env","Value":"staging"},{"Key":"ManagedBy","Value":"script"}]'
 
 # 넣을 목록: <V3 이름> <종류> <출처>
-#   copy:<V2 이름>  V2 staging 값을 그대로 복사한다(같은 카카오 앱, 계정 이름)
+#   copy:<V2 이름>  V2 staging 값을 그대로 복사한다(같은 카카오 앱)
+#   fixed:<값>      정해진 값을 넣는다. 공개 저장소의 MySQL 정의(envs/staging/data/mysql.yaml)에도 적히는 이름이다
 #   random:<길이>   영문 대소문자와 숫자로 새로 만든다(MySQL, Redis, JWT 모두 따옴표 문제 없음)
 # DB, Redis 비밀번호와 JWT 키는 V2와 다르게 새로 만든다. V3 staging은 DB, Redis를 새로 띄우는 별개 환경이다.
+# DB 이름과 계정 이름은 V3 전용 이름을 쓴다. 오퍼레이터가 이름을 Git 파일에서 읽어 공개되므로 V2 이름을 쓰지 않는다.
 # JWT_SECRET은 BE가 UTF-8 바이트를 그대로 HMAC 키로 쓰므로(Keys.hmacShaKeyFor) 32바이트 이상이어야 한다.
 # RabbitMQ 접속 정보는 MQ 운영 위치를 정한 뒤 추가한다.
 ITEMS="
-db/DB_NAME            String       copy:db/DB_NAME
-db/DB_USER            String       copy:db/DB_USER
+db/DB_NAME            String       fixed:meety
+db/DB_USER            String       fixed:meety_app
 db/DB_PASSWORD        SecureString random:32
-db/DB_READ_USER       SecureString copy:db/DB_READ_USER
+db/DB_READ_USER       SecureString fixed:meety_read
 db/DB_READ_PASSWORD   SecureString random:32
 db/REDIS_PASSWORD     SecureString random:32
 be/JWT_SECRET         SecureString random:64
@@ -76,6 +78,7 @@ while read -r name type source; do
   case "$source" in
     copy:*) value=$(aws ssm get-parameter --name "$V2/${source#copy:}" --with-decryption --query Parameter.Value --output text) ;;
     random:*) value=$(random_value "${source#random:}") ;;
+    fixed:*) value=${source#fixed:} ;;
   esac
   [ -n "$value" ] || { echo "값이 비어 있습니다: $target ($source)"; exit 1; }
 

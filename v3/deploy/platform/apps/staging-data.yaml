@@ -1,0 +1,27 @@
+# wave 4: staging 데이터 저장소(MySQL, Redis) (10번 데이터 설계 4장, 이슈 #112)
+# - 오퍼레이터(wave 2), SecretStore(wave 3), StorageClass(wave 1)가 먼저 있어야 한다.
+# - project staging: staging Namespace 안의 리소스만 만들 수 있다.
+# - 앱 안의 순서: wave 0 ExternalSecret → wave 1 MySQL, Redis
+# - 지워도 EBS 볼륨은 남는다(StorageClass Retain).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: staging-data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: staging
+  source:
+    repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+    targetRevision: main
+    path: v3/deploy/envs/staging/data
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

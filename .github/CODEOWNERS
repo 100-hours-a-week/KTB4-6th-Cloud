@@ -4,3 +4,6 @@
 
 # staging 값 파일은 담당자를 비워, 배포 검사만 통과하면 자동 머지되게 한다.
 /v3/deploy/envs/staging/
+
+# 단, staging 데이터 저장소(MySQL, Redis) 정의는 데이터를 잃을 수 있어 Cloud 리뷰를 받는다(뒤의 규칙이 우선한다).
+/v3/deploy/envs/staging/data/ @kyulimii

@@ -137,10 +137,13 @@ spec:
   # 이름은 Parameter Store의 DB_NAME, DB_USER, DB_READ_USER와 맞춘다(공개 저장소라 V3 전용 이름을 쓴다).
   # hosts를 비우면 '%'(어디서나)다. 접속 출발지 제한은 4단계 NetworkPolicy로 한다(10번 6장).
   users:
-    # BE 쓰기용. grants를 비우면 meety DB의 모든 권한이다(스키마 변경 포함)
+    # BE 쓰기용. meety DB의 모든 권한(스키마 변경 포함)
+    # grants를 비우면 CRD 설명과 달리 GRANT를 실행하지 않아 USAGE만 남는다(1.3.0 pkg/users/manager.go). 반드시 적는다.
     - name: meety_app
       dbs:
         - meety
+      grants:
+        - ALL PRIVILEGES
       passwordSecretRef:
         name: mysql-app-users
         key: meety_app

@@ -20,6 +20,7 @@ spec:
     - https://kubernetes-sigs.github.io/metrics-server
     - https://charts.external-secrets.io
     - https://charts.jetstack.io
+    - https://percona.github.io/percona-helm-charts/
   destinations:
     - server: https://kubernetes.default.svc
       namespace: argocd
@@ -31,6 +32,8 @@ spec:
       namespace: external-secrets
     - server: https://kubernetes.default.svc
       namespace: cert-manager
+    - server: https://kubernetes.default.svc
+      namespace: mysql-operator
     # 환경 Namespace의 LimitRange(6번 2.3절)를 platform이 만든다
     - server: https://kubernetes.default.svc
       namespace: prod

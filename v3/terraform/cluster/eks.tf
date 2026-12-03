@@ -188,7 +188,7 @@ module "karpenter" {
   # 컨트롤러 정책이 관리형 정책 한도(6,144자)를 넘어 인라인 정책(10,240자)으로 만든다
   enable_inline_policy = true
 
-  node_iam_role_name             = "${local.name_prefix}-karpenter-node"
+  node_iam_role_name              = "${local.name_prefix}-karpenter-node"
   node_iam_role_use_name_prefix   = false
   node_iam_role_attach_cni_policy = false
   node_iam_role_additional_policies = {

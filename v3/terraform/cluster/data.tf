@@ -25,3 +25,8 @@ data "aws_subnet" "v2_public" {
 data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"
 }
+
+# Parameter Store SecureString 기본 암호화 키(aws/ssm). ESO 환경별 역할의 복호화 권한에 쓴다
+data "aws_kms_alias" "ssm" {
+  name = "alias/aws/ssm"
+}

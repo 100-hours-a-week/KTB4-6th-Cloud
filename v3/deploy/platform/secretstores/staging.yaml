@@ -1,0 +1,15 @@
+# staging Namespace의 SecretStore (9번 보안과 격리 설계 6.2절)
+# - ESO 컨트롤러가 자기 역할(Pod Identity)로 meety-v3-eso-staging 역할을 넘겨받아 /meety/v3/staging/* 만 읽는다.
+# - 담당 팀은 envs/staging/의 ExternalSecret에 가져올 이름만 적는다. 이 파일은 Cloud가 관리한다.
+# - 역할 이름은 terraform/cluster/eso.tf와 맞춘다.
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: parameter-store
+  namespace: staging
+spec:
+  provider:
+    aws:
+      service: ParameterStore
+      region: ap-northeast-2
+      role: arn:aws:iam::062270568040:role/meety-v3-eso-staging

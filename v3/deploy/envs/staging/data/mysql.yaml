@@ -1,0 +1,155 @@
+# staging MySQL: Primary 1 + Replica 1, 비동기 복제 (10번 데이터 설계 4.1절, 이슈 #112)
+# - Percona Operator for MySQL 1.3.0(platform/apps/mysql-operator.yaml)이 이 정의를 읽어 Pod, Service, 계정을 만든다.
+# - BE 접속 주소: meety-haproxy.staging.svc
+#     3306 쓰기(Primary), 3307 읽기(Replica). 승격되면 HAProxy가 대상을 바꾸므로 주소는 그대로다.
+# - 구축 때 정한 것
+#   - Orchestrator 1, HAProxy 1 (staging 작게, data 노드). 그 Pod가 있는 노드가 멈추면 승격이나 접속이 멈춘다.
+#     Orchestrator 3대(Raft) 구성은 prod를 만들 때 시험한다.
+#   - 백업 없이 시작한다(S3 백업은 4단계). 1.3.0부터 비동기 복제는 백업이 필수라 asyncFailoverWithPossibleDataLoss를 켠다.
+#     승격 때 옛 Primary에서 복제되지 않은 트랜잭션은 잃는다. 4단계 백업 때 이 플래그를 빼고 승격 시험을 다시 한다.
+#   - MySQL 8.4, 디스크 10Gi(gp3, Retain), 버전 자동 변경 끔(이미지는 이 파일에 적은 버전으로 고정)
+# - data 노드(m7g.medium)는 노드당 Pod 4자리, CPU 760m가 남는다. 모든 컨테이너에 요청값을 적는다.
+#   적지 않으면 LimitRange가 컨테이너마다 CPU 250m, 메모리 512Mi를 붙여 노드에 들어가지 않는다.
+#   Orchestrator, HAProxy Pod는 사이드카(mysql-monit)도 같은 resources를 쓰므로 Pod 요청값은 적은 값의 2배다.
+apiVersion: ps.percona.com/v1
+kind: PerconaServerMySQL
+metadata:
+  name: meety
+  namespace: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    # 지울 때 Pod를 순서대로 내린다. PVC 삭제 finalizer는 넣지 않는다(볼륨은 남긴다)
+    - percona.com/delete-mysql-pods-in-order
+spec:
+  crVersion: 1.3.0
+  unsafeFlags:
+    asyncFailoverWithPossibleDataLoss: true
+    orchestratorSize: true
+  updateStrategy: SmartUpdate
+  upgradeOptions:
+    apply: disabled
+
+  mysql:
+    clusterType: async
+    autoRecovery: true
+    size: 2
+    image: percona/percona-server:8.4.11-11.1
+    imagePullPolicy: IfNotPresent
+    priorityClassName: meety-staging
+    nodeSelector:
+      worker-group: data
+    tolerations:
+      - key: worker-group
+        operator: Equal
+        value: data
+        effect: NoSchedule
+    # Primary와 Replica를 다른 AZ에 둔다. 볼륨이 AZ에 묶이므로 한 번 뜬 AZ에서 계속 뜬다
+    affinity:
+      antiAffinityTopologyKey: topology.kubernetes.io/zone
+    podDisruptionBudget:
+      maxUnavailable: 1
+    resources:
+      requests:
+        cpu: 300m
+        memory: 1Gi
+      limits:
+        memory: 1536Mi
+    # 메모리 상한(1.5Gi)에 맞춰 직접 정한다. 버퍼 풀이 상한의 대부분을 차지하면 OOM으로 재시작한다
+    configuration: |
+      [mysqld]
+      innodb_buffer_pool_size=512M
+      max_connections=150
+    volumeSpec:
+      persistentVolumeClaim:
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 10Gi
+
+  orchestrator:
+    enabled: true
+    size: 1
+    image: percona/percona-orchestrator:3.2.6-24
+    imagePullPolicy: IfNotPresent
+    priorityClassName: meety-staging
+    nodeSelector:
+      worker-group: data
+    tolerations:
+      - key: worker-group
+        operator: Equal
+        value: data
+        effect: NoSchedule
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+
+  proxy:
+    haproxy:
+      enabled: true
+      size: 1
+      image: percona/haproxy:2.8.29-1
+      imagePullPolicy: IfNotPresent
+      priorityClassName: meety-staging
+      nodeSelector:
+        worker-group: data
+      tolerations:
+        - key: worker-group
+          operator: Equal
+          value: data
+          effect: NoSchedule
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 256Mi
+    router:
+      enabled: false
+
+  # 복제 지연 측정 컨테이너(pt-heartbeat)가 이 이미지와 resources를 쓴다
+  toolkit:
+    image: percona/percona-toolkit:3.7.2-1
+    imagePullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
+  # 로그 수집 사이드카(fluentbit)는 끈다. 로그는 kubectl logs로 본다(끄더라도 image는 필수 항목이다)
+  logcollector:
+    enabled: false
+    image: percona/fluentbit:5.1.4-1
+
+  pmm:
+    enabled: false
+
+  backup:
+    enabled: false
+    image: percona/percona-xtrabackup:8.4.0-7.1
+
+  # 앱 계정. 오퍼레이터가 DB와 계정을 만들고, 비밀번호는 Secret mysql-app-users(externalsecrets.yaml)에서 읽는다.
+  # 이름은 Parameter Store의 DB_NAME, DB_USER, DB_READ_USER와 맞춘다(공개 저장소라 V3 전용 이름을 쓴다).
+  # hosts를 비우면 '%'(어디서나)다. 접속 출발지 제한은 4단계 NetworkPolicy로 한다(10번 6장).
+  users:
+    # BE 쓰기용. grants를 비우면 meety DB의 모든 권한이다(스키마 변경 포함)
+    - name: meety_app
+      dbs:
+        - meety
+      passwordSecretRef:
+        name: mysql-app-users
+        key: meety_app
+    # BE 읽기용(read-datasource)
+    - name: meety_read
+      dbs:
+        - meety
+      grants:
+        - SELECT
+      passwordSecretRef:
+        name: mysql-app-users
+        key: meety_read

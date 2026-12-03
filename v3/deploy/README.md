@@ -21,8 +21,9 @@ Argo CD가 클러스터에 반영하는 매니페스트를 둔다(5단계 8번 �
 | `values/` | 외부 Helm 차트의 값 파일. 파일 이름이 Application 이름과 같다 |
 | `namespaces/` | 환경 Namespace, LimitRange, PriorityClass |
 | `nodepools/` | Karpenter EC2NodeClass와 NodePool |
+| `storage/` | StorageClass `gp3`(데이터 저장소의 EBS 볼륨) |
 
-반영 순서는 `argocd.argoproj.io/sync-wave`로 지킨다: -1 AppProject → 0 Argo CD → 1 Namespace, cert-manager(LBC 웹훅 인증서) → 2 컨트롤러(LBC, Karpenter, KEDA, metrics-server, ESO, MySQL 오퍼레이터) → 3 NodePool → 4 서비스(3단계).
+반영 순서는 `argocd.argoproj.io/sync-wave`로 지킨다: -1 AppProject → 0 Argo CD → 1 Namespace, cert-manager(LBC 웹훅 인증서), StorageClass(storage) → 2 컨트롤러(LBC, Karpenter, KEDA, metrics-server, ESO, MySQL 오퍼레이터) → 3 NodePool → 4 서비스(3단계).
 
 - 처음 설치와 복구: `v3/scripts/argocd-bootstrap.sh [브랜치]`
 - 화면 접속(임시, 포트 포워딩): `v3/scripts/argocd-ui.sh`, 처음 비밀번호는 `v3/scripts/argocd-ui.sh password`

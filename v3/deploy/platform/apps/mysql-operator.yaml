@@ -1,0 +1,36 @@
+# Percona Operator for MySQL (10번 데이터 설계 2장, 4.1절). 오퍼레이터만 설치한다. MySQL 클러스터 정의(PerconaServerMySQL)는 envs/<환경>/에 둔다.
+# 두 환경이 함께 쓰도록 클러스터 전체를 감시한다(watchAllNamespaces).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mysql-operator
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: https://percona.github.io/percona-helm-charts/
+      chart: ps-operator
+      targetRevision: 1.3.0
+      helm:
+        releaseName: ps-operator
+        valueFiles:
+          - $values/v3/deploy/platform/values/mysql-operator.yaml
+    # 값 파일은 이 저장소에서 읽는다
+    - repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: mysql-operator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # CRD가 약 780KB라 client-side apply의 어노테이션 크기 한도(256KiB)를 넘는다
+      - ServerSideApply=true

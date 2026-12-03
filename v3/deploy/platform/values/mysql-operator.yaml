@@ -1,0 +1,16 @@
+# Percona Operator for MySQL 값 (10번 데이터 설계 4.1절)
+
+# prod, staging 두 환경의 PerconaServerMySQL을 함께 맡는다(ClusterRole로 설치된다)
+watchAllNamespaces: true
+
+# 오퍼레이터는 platform 노드에 둔다. data 노드는 노드당 Pod 자리가 적어(m7g.medium) MySQL Pod에 남긴다
+nodeSelector:
+  worker-group: platform
+tolerations:
+  - key: worker-group
+    operator: Equal
+    value: platform
+    effect: NoSchedule
+
+# Percona로 보내는 익명 사용 정보(버전, 플랫폼, 켠 기능)를 끈다. 오퍼레이터 기능에는 영향이 없다
+disableTelemetry: true

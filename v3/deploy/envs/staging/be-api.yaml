@@ -32,6 +32,17 @@ autoscaling:
 # 6번 5.1절: BE REST API는 전역 채팅 답변(최대 200초)을 마치도록 230초까지 기다린다
 terminationGracePeriodSeconds: 230
 
+# 임시: 설계 주소(/actuator/health/liveness, /readiness)는 BE 보안 설정이 401로 막는다(PermitAllUrls에 /actuator/health만 있음, 12-12 확인).
+# 로그인 없이 열린 /actuator/health를 쓰고, 아래 MANAGEMENT_HEALTH_DB_ENABLED=false로 DB 확인을 빼 외부 의존을 보지 않게 한다(6번 6.1절 취지).
+# BE가 두 주소를 허용한 이미지로 바꾸면 이 블록과 그 환경 변수를 지운다(차트 기본값이 설계 주소다)
+probes:
+  startup:
+    path: /actuator/health
+  readiness:
+    path: /actuator/health
+  liveness:
+    path: /actuator/health
+
 env:
   SPRING_PROFILES_ACTIVE: staging
   # staging profile은 ddl-auto: create라 Pod가 뜰 때마다 테이블을 지우고 다시 만든다(Pod 2개면 서로 지운다).
@@ -48,6 +59,8 @@ env:
   DB_READ_PORT: "3307"
   # DB가 잠시 없어도 앱 기동은 성공하게 한다(V2와 같음). probe는 DB를 보지 않는다(6번 6.1절)
   SPRING_DATASOURCE_HIKARI_INITIALIZATION_FAIL_TIMEOUT: "-1"
+  # 임시: probe가 /actuator/health를 쓰는 동안 DB 확인을 뺀다(위 probes 설명). Redis, RabbitMQ 확인은 BE 설정에서 이미 꺼져 있다
+  MANAGEMENT_HEALTH_DB_ENABLED: "false"
   REDIS_HOST: redis.staging.svc
   REDIS_PORT: "6379"
   # 임시값: V3에는 아직 FE와 도메인이 없다(4단계). BE가 기동할 수 있게 V2 staging 값을 그대로 둔다. 로그인과 브라우저 호출은 되지 않는다

@@ -5,8 +5,10 @@
 # 꺼 둔 상태에서 terraform/cluster를 apply하면 크기가 코드 값으로 돌아가 일부만 켜지므로, apply 전에 on을 먼저 실행한다.
 #
 # 사용: ./cluster-power.sh <on|off|status> [--profile 프로필]
-#   on      NAT → bastion → 노드 그룹 순서로 켜고, 노드가 Ready가 되면 Karpenter와 Argo CD 컨트롤러를 되살린다
-#   off     Argo CD 컨트롤러, Karpenter 정지 → 모든 노드 비우기(PDB 확인 없이) → Karpenter 노드 → 노드 그룹 → bastion → NAT 순서로 끈다
+#   on      NAT → bastion → 노드 그룹 순서로 켜고, 노드가 Ready가 되면 Karpenter와 Argo CD 컨트롤러를 되살린다.
+#           그 뒤 MySQL(비동기 복제)이 Primary 2개로 갈라졌는지 확인하고 고친다
+#   off     Argo CD 컨트롤러, Karpenter, MySQL Orchestrator 정지 → 모든 노드 비우기(PDB 확인 없이)
+#           → Karpenter 노드 → 노드 그룹 → bastion → NAT 순서로 끈다
 #   status  노드 그룹, ASG 크기와 실행 중인 EC2를 보여준다
 set -euo pipefail
 
@@ -25,6 +27,71 @@ BASTION_ASG=$CLUSTER-bastion
 # 켤 때 되돌릴 Karpenter, Argo CD 컨트롤러 수. values/karpenter.yaml, values/argocd.yaml의 값과 맞춘다
 KARPENTER_REPLICAS=2
 ARGOCD_CONTROLLER_REPLICAS=1
+# off에서 0으로 줄인 Orchestrator를 CR의 수(spec.orchestrator.size)로 되돌린다.
+# 오퍼레이터는 자기 설정 해시가 바뀔 때만 StatefulSet을 고치므로(1.3.0 pkg/k8s/utils.go) replicas를 손으로 바꾸면 되돌리지 않는다(12-12 확인).
+# Orchestrator가 없으면 재시작한 Primary가 read-only로 남는다.
+ORC_RESTORE=$(cat <<'EOF'
+kubectl get perconaservermysql -A \
+  -o jsonpath='{range .items[?(@.spec.orchestrator.enabled==true)]}{.metadata.namespace} {.metadata.name} {.spec.orchestrator.size}{"\n"}{end}' |
+  while read -r ns name size; do kubectl -n "$ns" scale statefulset "$name-orc" --replicas="$size"; done
+EOF
+)
+
+# 켠 뒤 MySQL 비동기 복제 클러스터가 Primary 2개로 갈라졌으면 고친다(12-12 첫 재시작 때 발생).
+# - 원인: Pod는 뜰 때 한 번만 자기 역할을 정한다(오퍼레이터 bootstrap). 0번 Pod가 먼저 떠서 옆 Pod가 없으면 자신을 Primary로 정한다.
+#   마지막 Primary가 0번이 아니었으면, 나중에 뜬 그 Pod도 자기 기록이 더 많아 Primary로 남는다. 둘 다 복제 설정이 없어
+#   Orchestrator가 클러스터 2개로 보고 어느 쪽도 쓰기 가능으로 바꾸지 않는다(1.3.0, 강제 승격 어노테이션도 거부된다).
+# - 고치는 방법: 복제 설정이 없는 Pod 중 나머지의 기록(GTID)을 모두 가진 Pod를 Primary로 보고, 나머지 Pod를 지운다.
+#   지운 Pod는 다시 뜨면서 그 Primary의 Replica로 붙는다. 기록이 서로 엇갈리면(어느 쪽도 전부를 갖지 않으면) 손대지 않고 알린다.
+MYSQL_SPLIT_CHECK=$(cat <<'EOF'
+sel=app.kubernetes.io/component=database,app.kubernetes.io/managed-by=percona-server-mysql-operator
+crs=$(kubectl get perconaservermysql -A -o jsonpath='{range .items[?(@.spec.mysql.clusterType=="async")]}{.metadata.namespace}/{.metadata.name}/{.spec.mysql.size}/{.spec.secretsName}{"\n"}{end}')
+[ -n "$crs" ] || { echo "비동기 복제 MySQL 클러스터가 없습니다"; exit 0; }
+for cr in $crs; do
+  IFS=/ read -r ns name size secret <<<"$cr"
+  secret=${secret:-$name-secrets}
+  echo "[$ns/$name] MySQL Pod ${size}개가 Ready가 되기를 기다립니다(최대 10분)"
+  ready=0
+  for _ in $(seq 1 60); do
+    ready=$(kubectl -n "$ns" get pods -l "$sel,app.kubernetes.io/instance=$name" \
+      -o jsonpath='{range .items[*]}{.status.containerStatuses[?(@.name=="mysql")].ready}{"\n"}{end}' | grep -c true || true)
+    [ "$ready" -ge "$size" ] && break
+    sleep 10
+  done
+  if [ "$ready" -lt "$size" ]; then echo "[$ns/$name] Ready ${ready}/${size}, 확인을 건너뜁니다. 직접 확인하세요"; continue; fi
+  pw=$(kubectl -n "$ns" get secret "$secret" -o jsonpath='{.data.root}' | base64 -d)
+  sql() { { echo "$pw"; echo "$2"; } | kubectl -n "$ns" exec -i "$1" -c mysql -- sh -c 'read -r P; MYSQL_PWD=$P mysql -uroot -N -B'; }
+  # 복제 설정이 없는 Pod(자신을 Primary로 여기는 Pod)와 그 GTID
+  claimed=(); declare -A gtid=()
+  for pod in $(kubectl -n "$ns" get pods -l "$sel,app.kubernetes.io/instance=$name" -o jsonpath='{.items[*].metadata.name}'); do
+    out=$(sql "$pod" "SELECT (SELECT COUNT(*) FROM performance_schema.replication_connection_configuration), REPLACE(@@gtid_executed, '\n', '')")
+    read -r channels g <<<"$out"
+    echo "[$ns/$name] $pod 복제 채널 $channels, GTID ${g:-없음}"
+    if [ "$channels" = 0 ]; then claimed+=("$pod"); gtid[$pod]=$g; fi
+  done
+  if [ "${#claimed[@]}" -le 1 ]; then echo "[$ns/$name] Primary 1개, 정상입니다"; unset gtid; continue; fi
+  primary=""
+  for c in "${claimed[@]}"; do
+    all=1
+    for o in "${claimed[@]}"; do
+      [ "$o" = "$c" ] && continue
+      [ "$(sql "$c" "SELECT GTID_SUBSET('${gtid[$o]}', '${gtid[$c]}')")" = 1 ] || { all=0; break; }
+    done
+    if [ "$all" = 1 ]; then primary=$c; break; fi
+  done
+  if [ -z "$primary" ]; then
+    echo "[$ns/$name] 경고: Primary가 ${#claimed[@]}개(${claimed[*]})이고 기록이 서로 엇갈립니다. 데이터 손실 위험이 있어 직접 확인해야 합니다"
+    unset gtid; continue
+  fi
+  for o in "${claimed[@]}"; do
+    [ "$o" = "$primary" ] && continue
+    echo "[$ns/$name] Primary가 갈라졌습니다. $primary 를 Primary로 두고 $o 를 다시 띄워 Replica로 붙입니다"
+    kubectl -n "$ns" delete pod "$o" --wait=true
+  done
+  unset gtid
+done
+EOF
+)
 
 set_asg() { # <이름> <크기>
   aws autoscaling update-auto-scaling-group --auto-scaling-group-name "$1" \
@@ -108,12 +175,17 @@ case "$ACTION" in
     #    --disable-eviction(직접 삭제, 종료 유예 시간은 지킨다)으로 먼저 비운다.
     #    - Argo CD 컨트롤러를 먼저 멈춘다. 멈추지 않으면 selfHeal이 아래에서 줄인 Karpenter를 바로 되살린다.
     #    - Karpenter를 멈춘다. 지운 Pod가 Pending이 되면 Karpenter가 새 노드를 띄우려 하기 때문이다.
+    #    - MySQL Orchestrator를 멈춘다. 노드를 비우며 Primary가 먼저 내려가면 Orchestrator가 Replica를 승격시키고,
+    #      그 Replica도 곧 내려가 켤 때 Primary가 갈라진다(12-04 끌 때 발생). 오퍼레이터는 replicas를 되돌리지 않아 그대로 둔다(ORC_RESTORE).
     #    - 실패해도 끄기는 계속한다. 그때는 EKS가 PDB를 지키며 기존처럼 천천히 비운다.
     if bastion_running; then
-      echo "Argo CD 컨트롤러와 Karpenter를 멈추고 모든 노드를 비웁니다"
+      echo "Argo CD 컨트롤러, Karpenter, MySQL Orchestrator를 멈추고 모든 노드를 비웁니다"
       run_on_bastion 900 '
 kubectl -n argocd scale statefulset argocd-application-controller --replicas=0
 kubectl -n kube-system scale deployment karpenter --replicas=0
+kubectl get statefulsets -A -l app.kubernetes.io/component=orchestrator,app.kubernetes.io/managed-by=percona-server-mysql-operator \
+  -o jsonpath='"'"'{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}'"'"' |
+  while read -r ns sts; do kubectl -n "$ns" scale statefulset "$sts" --replicas=0; done
 nodes=$(kubectl get nodes -o name)
 if [ -n "$nodes" ]; then
   kubectl cordon $nodes
@@ -157,16 +229,23 @@ fi
     wait_asg "$BASTION_ASG" 1
     # 노드 그룹이 ACTIVE여도 노드가 아직 등록 중일 수 있어, 노드 그룹 ASG의 InService 수까지 확인한다
     for ng in $ngs; do wait_asg "$(ng_asg "$ng")" "$(ng_on_size "$ng")"; done
-    # off에서 멈춘 Karpenter와 Argo CD 컨트롤러를 되살린다. 이미 떠 있으면 그대로다.
-    # Argo CD 컨트롤러가 뜨면 나머지는 Git 상태로 다시 맞춘다.
-    echo "노드가 Ready가 되면 Karpenter와 Argo CD 컨트롤러를 되살립니다"
+    # off에서 멈춘 Karpenter, Argo CD 컨트롤러, MySQL Orchestrator를 되살린다. 이미 떠 있으면 그대로다.
+    # Argo CD 컨트롤러가 뜨면 나머지는 Git 상태로 다시 맞춘다. Orchestrator는 CR의 수로 직접 되살린다(ORC_RESTORE).
+    echo "노드가 Ready가 되면 Karpenter, Argo CD 컨트롤러, MySQL Orchestrator를 되살립니다"
+    # InService여도 노드가 아직 클러스터에 등록되지 않았을 수 있다. 등록 전에 kubectl wait를 부르면
+    # 'no matching resources found'로 실패하므로(12-12 발생) 노드 수가 찰 때까지 먼저 기다린다.
+    want=0; for ng in $ngs; do want=$((want + $(ng_on_size "$ng"))); done
     run_on_bastion 900 "
+for _ in \$(seq 1 60); do [ \"\$(kubectl get nodes --no-headers 2>/dev/null | wc -l)\" -ge $want ] && break; sleep 10; done
 kubectl wait --for=condition=Ready nodes --all --timeout=600s
 kubectl -n kube-system scale deployment karpenter --replicas=$KARPENTER_REPLICAS
 kubectl -n argocd scale statefulset argocd-application-controller --replicas=$ARGOCD_CONTROLLER_REPLICAS
+$ORC_RESTORE
 kubectl get nodes -L worker-group,topology.kubernetes.io/zone
 "
     status
-    echo "Pod가 다시 뜨기까지 몇 분 더 걸립니다. 확인: kubectl -n argocd get applications (bastion에서)"
+    echo "MySQL Primary가 갈라졌는지 확인합니다"
+    run_on_bastion 1200 "$MYSQL_SPLIT_CHECK" || echo "MySQL 확인에 실패했습니다. 직접 확인하세요: kubectl get perconaservermysql -A (bastion에서)"
+    echo "Pod가 다시 뜨기까지 몇 분 더 걸릴 수 있습니다. 확인: kubectl -n argocd get applications (bastion에서)"
     ;;
 esac

@@ -25,7 +25,7 @@ Argo CD가 클러스터에 반영하는 매니페스트를 둔다(5단계 8번 �
 | `storage/` | StorageClass `gp3`(데이터 저장소의 EBS 볼륨) |
 | `secretstores/` | 환경 Namespace의 SecretStore. ESO가 환경별 역할로 Parameter Store를 읽는다 |
 
-반영 순서는 `argocd.argoproj.io/sync-wave`로 지킨다: -1 AppProject → 0 Argo CD → 1 Namespace, cert-manager(LBC 웹훅 인증서), StorageClass(storage) → 2 컨트롤러(LBC, Karpenter, KEDA, metrics-server, ESO, MySQL 오퍼레이터) → 3 NodePool, 환경별 SecretStore(secretstores) → 4 서비스와 데이터 저장소(staging-data, 3단계).
+반영 순서는 `argocd.argoproj.io/sync-wave`로 지킨다: -1 AppProject → 0 Argo CD → 1 Namespace, cert-manager(LBC 웹훅 인증서), StorageClass(storage) → 2 컨트롤러(LBC, Karpenter, KEDA, metrics-server, ESO, MySQL 오퍼레이터) → 3 NodePool, 환경별 SecretStore(secretstores) → 4 데이터 저장소(staging-data) → 5 서비스(staging-be-api, 공통 차트 `charts/meety-app`과 `envs/staging/<워크로드>.yaml`).
 
 - 처음 설치와 복구: `v3/scripts/argocd-bootstrap.sh [브랜치]`
 - 화면 접속(임시, 포트 포워딩): `v3/scripts/argocd-ui.sh`, 처음 비밀번호는 `v3/scripts/argocd-ui.sh password`

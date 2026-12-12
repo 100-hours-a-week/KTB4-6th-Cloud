@@ -1,0 +1,99 @@
+# meety-app 기본값. 워크로드 값 파일(envs/<환경>/<워크로드>.yaml)이 필요한 것만 덮어쓴다.
+# 값마다 근거가 된 설계 절을 적는다(5단계 6번 워크로드 운영, 7번 트래픽, 9번 보안과 격리).
+
+# 워크로드 이름. Deployment, Service, HPA 등의 이름과 app.kubernetes.io/name 라벨이 된다 (필수)
+name: ""
+
+# 이미지. 배포는 태그가 아니라 digest로 고정한다(8번 4.3절, ECR은 태그 덮어쓰기 금지)
+image:
+  repository: ""  # 필수
+  digest: ""      # 필수. sha256:...
+  tag: ""         # 참고용. 어떤 커밋인지 보이도록 적는다(이미지 주소에는 digest만 쓴다)
+  pullPolicy: IfNotPresent
+
+# 워커 그룹(api, realtime, batch). 해당 NodePool의 노드에만 뜬다(5번 노드 설계 4장)
+workerGroup: ""   # 필수
+
+# 환경별 PriorityClass(meety-prod, meety-staging). platform/namespaces/priorityclasses.yaml
+priorityClassName: ""  # 필수
+
+# ServiceAccount. AWS 권한이 필요하면 Terraform이 Pod Identity로 이 이름에 역할을 연결한다(9번 5.1절)
+serviceAccount:
+  create: true
+  name: ""   # 비우면 name을 쓴다. 같은 이름을 여러 워크로드가 쓰면 한 곳에서만 create: true
+
+# 컨테이너 포트와 Service
+port: 8080
+service:
+  enabled: true
+  port: 8080
+
+# 자원(6번 2.1절): 메모리는 requests = limits, CPU는 requests만 둔다. 차트가 메모리 limits를 requests로 맞춘다
+resources:
+  cpu: ""     # 필수. 예: "1"
+  memory: ""  # 필수. 예: 2Gi
+
+# 확장(6번 3장). HPA를 쓰면 Deployment에 replicas를 두지 않는다(8번 3.3절, 자가 복구가 HPA 값을 되돌리지 않게)
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilization: 50
+# HPA를 끄면 쓰는 개수
+replicas: 1
+
+# 롤링 업데이트(8번 5.1절): api, batch는 1개 늘린 뒤 1개 내린다
+rollingUpdate:
+  maxSurge: 1
+  maxUnavailable: 0
+
+# AZ 분산(6번 4.1절): api, realtime은 DoNotSchedule, batch는 ScheduleAnyway. 노드 분산은 항상 ScheduleAnyway
+topologySpread:
+  zoneWhenUnsatisfiable: DoNotSchedule
+  hostname: true
+
+# PDB(6번 4.2절): prod의 api, realtime만 둔다. staging에는 두지 않는다
+pdb:
+  enabled: false
+  maxUnavailable: 1
+
+# 종료(6번 5.1절): preStop에서 기다린 뒤 SIGTERM. 0이면 preStop을 두지 않는다(batch)
+preStopSleepSeconds: 15
+terminationGracePeriodSeconds: 60
+
+# probe(6번 6.1절). DB 같은 외부 의존은 확인하지 않는 주소를 쓴다
+probes:
+  startup:
+    path: /actuator/health/liveness
+    periodSeconds: 5
+    failureThreshold: 30     # 5초 x 30 = 최대 150초
+  readiness:
+    path: /actuator/health/readiness
+    periodSeconds: 5
+    failureThreshold: 3
+  liveness:
+    path: /actuator/health/liveness
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6      # 약 60초
+
+# 비밀이 아닌 환경 변수. 이름: 값
+env: {}
+
+# 비밀 환경 변수. ESO가 Parameter Store에서 읽어 Secret <name>-env를 만들고, 컨테이너가 envFrom으로 읽는다(9번 6장)
+# 값을 바꿀 때: Parameter Store를 바꾼 뒤 version을 올리는 PR을 머지한다(9번 6.3절, refreshPolicy OnChange)
+externalSecret:
+  enabled: false
+  secretStore: parameter-store
+  version: "1"
+  # 환경 변수 이름: Parameter Store 이름
+  data: {}
+
+# 컨테이너 보안 설정. staging, prod Namespace는 Pod Security baseline이고, restricted 항목은 지킬 수 있는 만큼 지킨다(9번 8장)
+# runAsNonRoot는 이미지 사용자가 숫자가 아니면(예: USER spring) 검사할 수 없어 실패하므로 기본으로 넣지 않는다
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+  seccompProfile:
+    type: RuntimeDefault

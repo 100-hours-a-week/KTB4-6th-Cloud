@@ -1,0 +1,33 @@
+# wave 5: staging be-api (8번 배포 설계 3.3절, 이슈 #112)
+# - 데이터 저장소(staging-data, wave 4)와 SecretStore(wave 3) 뒤에 반영한다.
+# - 차트는 charts/meety-app, 값은 envs/staging/be-api.yaml. 두 경로 모두 main 브랜치를 본다.
+# - project staging: staging Namespace 안의 리소스만 만들 수 있다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: staging-be-api
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: staging
+  sources:
+    - repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+      targetRevision: main
+      path: v3/deploy/charts/meety-app
+      helm:
+        releaseName: be-api
+        valueFiles:
+          - $values/v3/deploy/envs/staging/be-api.yaml
+    - repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

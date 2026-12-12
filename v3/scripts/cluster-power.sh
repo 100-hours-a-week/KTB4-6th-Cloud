@@ -7,7 +7,7 @@
 # 사용: ./cluster-power.sh <on|off|status> [--profile 프로필]
 #   on      NAT → bastion → 노드 그룹 순서로 켜고, 노드가 Ready가 되면 Karpenter와 Argo CD 컨트롤러를 되살린다.
 #           그 뒤 MySQL(비동기 복제)이 Primary 2개로 갈라졌는지 확인하고 고친다
-#   off     Argo CD 컨트롤러, Karpenter, MySQL 오퍼레이터와 Orchestrator 정지 → 모든 노드 비우기(PDB 확인 없이)
+#   off     Argo CD 컨트롤러, Karpenter, MySQL Orchestrator 정지 → 모든 노드 비우기(PDB 확인 없이)
 #           → Karpenter 노드 → 노드 그룹 → bastion → NAT 순서로 끈다
 #   status  노드 그룹, ASG 크기와 실행 중인 EC2를 보여준다
 set -euo pipefail
@@ -27,9 +27,15 @@ BASTION_ASG=$CLUSTER-bastion
 # 켤 때 되돌릴 Karpenter, Argo CD 컨트롤러 수. values/karpenter.yaml, values/argocd.yaml의 값과 맞춘다
 KARPENTER_REPLICAS=2
 ARGOCD_CONTROLLER_REPLICAS=1
-# MySQL 오퍼레이터(platform/apps/mysql-operator.yaml, 차트 기본값 1). Orchestrator 수는 오퍼레이터가 CR 값으로 되돌린다
-MYSQL_OPERATOR_NS=mysql-operator
-MYSQL_OPERATOR_REPLICAS=1
+# off에서 0으로 줄인 Orchestrator를 CR의 수(spec.orchestrator.size)로 되돌린다.
+# 오퍼레이터는 자기 설정 해시가 바뀔 때만 StatefulSet을 고치므로(1.3.0 pkg/k8s/utils.go) replicas를 손으로 바꾸면 되돌리지 않는다(12-12 확인).
+# Orchestrator가 없으면 재시작한 Primary가 read-only로 남는다.
+ORC_RESTORE=$(cat <<'EOF'
+kubectl get perconaservermysql -A \
+  -o jsonpath='{range .items[?(@.spec.orchestrator.enabled==true)]}{.metadata.namespace} {.metadata.name} {.spec.orchestrator.size}{"\n"}{end}' |
+  while read -r ns name size; do kubectl -n "$ns" scale statefulset "$name-orc" --replicas="$size"; done
+EOF
+)
 
 # 켠 뒤 MySQL 비동기 복제 클러스터가 Primary 2개로 갈라졌으면 고친다(12-12 첫 재시작 때 발생).
 # - 원인: Pod는 뜰 때 한 번만 자기 역할을 정한다(오퍼레이터 bootstrap). 0번 Pod가 먼저 떠서 옆 Pod가 없으면 자신을 Primary로 정한다.
@@ -169,15 +175,14 @@ case "$ACTION" in
     #    --disable-eviction(직접 삭제, 종료 유예 시간은 지킨다)으로 먼저 비운다.
     #    - Argo CD 컨트롤러를 먼저 멈춘다. 멈추지 않으면 selfHeal이 아래에서 줄인 Karpenter를 바로 되살린다.
     #    - Karpenter를 멈춘다. 지운 Pod가 Pending이 되면 Karpenter가 새 노드를 띄우려 하기 때문이다.
-    #    - MySQL 오퍼레이터와 Orchestrator를 멈춘다. 노드를 비우며 Primary가 먼저 내려가면 Orchestrator가 Replica를 승격시키고,
-    #      그 Replica도 곧 내려가 켤 때 Primary가 갈라진다(12-04 끌 때 발생). 오퍼레이터를 먼저 멈춰야 Orchestrator를 되살리지 않는다.
+    #    - MySQL Orchestrator를 멈춘다. 노드를 비우며 Primary가 먼저 내려가면 Orchestrator가 Replica를 승격시키고,
+    #      그 Replica도 곧 내려가 켤 때 Primary가 갈라진다(12-04 끌 때 발생). 오퍼레이터는 replicas를 되돌리지 않아 그대로 둔다(ORC_RESTORE).
     #    - 실패해도 끄기는 계속한다. 그때는 EKS가 PDB를 지키며 기존처럼 천천히 비운다.
     if bastion_running; then
-      echo "Argo CD 컨트롤러, Karpenter, MySQL 오퍼레이터와 Orchestrator를 멈추고 모든 노드를 비웁니다"
+      echo "Argo CD 컨트롤러, Karpenter, MySQL Orchestrator를 멈추고 모든 노드를 비웁니다"
       run_on_bastion 900 '
 kubectl -n argocd scale statefulset argocd-application-controller --replicas=0
 kubectl -n kube-system scale deployment karpenter --replicas=0
-kubectl -n '"$MYSQL_OPERATOR_NS"' scale deployment --all --replicas=0
 kubectl get statefulsets -A -l app.kubernetes.io/component=orchestrator,app.kubernetes.io/managed-by=percona-server-mysql-operator \
   -o jsonpath='"'"'{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}'"'"' |
   while read -r ns sts; do kubectl -n "$ns" scale statefulset "$sts" --replicas=0; done
@@ -224,14 +229,18 @@ fi
     wait_asg "$BASTION_ASG" 1
     # 노드 그룹이 ACTIVE여도 노드가 아직 등록 중일 수 있어, 노드 그룹 ASG의 InService 수까지 확인한다
     for ng in $ngs; do wait_asg "$(ng_asg "$ng")" "$(ng_on_size "$ng")"; done
-    # off에서 멈춘 Karpenter, Argo CD 컨트롤러, MySQL 오퍼레이터를 되살린다. 이미 떠 있으면 그대로다.
-    # Argo CD 컨트롤러가 뜨면 나머지는 Git 상태로 다시 맞추고, 오퍼레이터가 Orchestrator를 CR의 수로 되살린다.
-    echo "노드가 Ready가 되면 Karpenter, Argo CD 컨트롤러, MySQL 오퍼레이터를 되살립니다"
+    # off에서 멈춘 Karpenter, Argo CD 컨트롤러, MySQL Orchestrator를 되살린다. 이미 떠 있으면 그대로다.
+    # Argo CD 컨트롤러가 뜨면 나머지는 Git 상태로 다시 맞춘다. Orchestrator는 CR의 수로 직접 되살린다(ORC_RESTORE).
+    echo "노드가 Ready가 되면 Karpenter, Argo CD 컨트롤러, MySQL Orchestrator를 되살립니다"
+    # InService여도 노드가 아직 클러스터에 등록되지 않았을 수 있다. 등록 전에 kubectl wait를 부르면
+    # 'no matching resources found'로 실패하므로(12-12 발생) 노드 수가 찰 때까지 먼저 기다린다.
+    want=0; for ng in $ngs; do want=$((want + $(ng_on_size "$ng"))); done
     run_on_bastion 900 "
+for _ in \$(seq 1 60); do [ \"\$(kubectl get nodes --no-headers 2>/dev/null | wc -l)\" -ge $want ] && break; sleep 10; done
 kubectl wait --for=condition=Ready nodes --all --timeout=600s
 kubectl -n kube-system scale deployment karpenter --replicas=$KARPENTER_REPLICAS
 kubectl -n argocd scale statefulset argocd-application-controller --replicas=$ARGOCD_CONTROLLER_REPLICAS
-kubectl -n $MYSQL_OPERATOR_NS scale deployment --all --replicas=$MYSQL_OPERATOR_REPLICAS
+$ORC_RESTORE
 kubectl get nodes -L worker-group,topology.kubernetes.io/zone
 "
     status

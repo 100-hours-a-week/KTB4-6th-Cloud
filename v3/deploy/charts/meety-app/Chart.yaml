@@ -1,0 +1,8 @@
+# 우리 앱 공통 차트 (5단계 8번 배포 설계 3.3절)
+# - 워크로드마다 envs/<환경>/<워크로드>.yaml 값 파일 하나로 띄운다. 공통 규칙(배치, 자원, 확장, 분산, 종료, probe)은 이 차트가 맡는다.
+# - 템플릿을 바꾸면 이 차트를 쓰는 모든 워크로드가 함께 바뀐다. version을 올리고 staging부터 반영한다(3.4절).
+apiVersion: v2
+name: meety-app
+description: Meety 서비스 워크로드 공통 차트 (Deployment, Service, HPA, ExternalSecret, ServiceAccount)
+type: application
+version: 0.1.0

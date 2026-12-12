@@ -1,0 +1,89 @@
+# staging be-api: BE REST API (공통 차트 charts/meety-app, 이슈 #112 3단계 할 일 7번)
+# - 접속 주소(클러스터 안): be-api.staging.svc:8080. 외부 진입 경로(ALB)는 4단계에서 붙인다.
+# - 3단계는 BE, MySQL, Redis 연결과 승격 시험까지만 본다. 로그인, AI, 파일 업로드는 4단계에서 실제 값으로 바꾼다(아래 "임시값").
+name: be-api
+
+# BE CI가 ECR에 올린 이미지(BE dev 브랜치, BE#455 머지 커밋). 새 이미지는 tag와 digest를 함께 바꾼다
+image:
+  repository: 062270568040.dkr.ecr.ap-northeast-2.amazonaws.com/meety/be
+  tag: b2ec11890d74d7d22b7330ec3755dfa4df9f69b5
+  digest: sha256:b513053a31e7814fc4c5d19f727c1d650b9a5a9d3f03c3520c39e4e2cffa679a
+
+workerGroup: api
+priorityClassName: meety-staging
+
+# BE의 실시간 연결, 전역 작업 처리도 같은 ServiceAccount를 쓴다(9번 5.1절). 만드는 것은 be-api만 한다
+serviceAccount:
+  create: true
+  name: be
+
+# 6번 2.2절: BE는 1 vCPU, 2Gi. JVM 힙은 이미지 기본값(-XX:MaxRAMPercentage=75, 약 1.5Gi)
+resources:
+  cpu: "1"
+  memory: 2Gi
+
+# 6번 3.3절: staging은 최소 1, 최대 2. 4.2절: staging에는 PDB를 두지 않는다
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilization: 50
+
+# 6번 5.1절: BE REST API는 전역 채팅 답변(최대 200초)을 마치도록 230초까지 기다린다
+terminationGracePeriodSeconds: 230
+
+env:
+  SPRING_PROFILES_ACTIVE: staging
+  # staging profile은 ddl-auto: create라 Pod가 뜰 때마다 테이블을 지우고 다시 만든다(Pod 2개면 서로 지운다).
+  # V3 staging은 빈 DB로 시작해서, 없는 테이블과 열만 만드는 update로 덮어쓴다. 스키마 변경 방식은 BE 담당자와 정한다
+  SPRING_JPA_HIBERNATE_DDL_AUTO: update
+  # Spring 종료 단계 대기(6번 5.1절). 종료 대기 시간(230초) 안에 끝나게 둔다
+  SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 200s
+  # V2와 같이 KST로 동작한다
+  TZ: Asia/Seoul
+  # MySQL은 HAProxy를 거친다: 3306 쓰기(Primary), 3307 읽기(Replica). 승격돼도 주소는 그대로다(envs/staging/data/mysql.yaml)
+  DB_HOST: meety-haproxy.staging.svc
+  DB_PORT: "3306"
+  DB_READ_HOST: meety-haproxy.staging.svc
+  DB_READ_PORT: "3307"
+  # DB가 잠시 없어도 앱 기동은 성공하게 한다(V2와 같음). probe는 DB를 보지 않는다(6번 6.1절)
+  SPRING_DATASOURCE_HIKARI_INITIALIZATION_FAIL_TIMEOUT: "-1"
+  REDIS_HOST: redis.staging.svc
+  REDIS_PORT: "6379"
+  # 임시값: V3에는 아직 FE와 도메인이 없다(4단계). BE가 기동할 수 있게 V2 staging 값을 그대로 둔다. 로그인과 브라우저 호출은 되지 않는다
+  KAKAO_REDIRECT_URI: https://staging.meety.io.kr/api/auth/kakao/callback
+  CORS_ALLOWED_ORIGINS: https://staging.meety.io.kr,http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000
+  # 임시값: V3에는 아직 AI가 없다(4단계). .invalid는 절대 연결되지 않는 예약 도메인이다. AI 기능을 부르면 실패한다
+  AI_HTTP_URL: http://ai.invalid:8001
+  AI_WEBSOCKET_URL: ws://ai.invalid:8000/v1/live-meeting
+  # 임시값: be ServiceAccount에 S3 권한이 없다(4단계에 Pod Identity로 연결). 업로드를 부르면 실패한다
+  AWS_S3_BUCKET: meety-v3-staging-unset
+  AWS_S3_REGION: ap-northeast-2
+  # 테스트 편의를 위해 V2 staging과 같은 값을 쓴다(크레딧 차감 없음, 회의 생성 하루 100회)
+  MEETING_DAILY_CREATE_LIMIT: "100"
+  CREDIT_RECORDING_COST: "0"
+  CREDIT_SUMMARY_REGENERATE_COST: "0"
+  CREDIT_AI_CHAT_MESSAGE_COST: "0"
+  CREDIT_ANALYSIS_REPORT_COST: "0"
+  AUTH_ACCESS_TOKEN_COOKIE_NAME: staging_accessToken
+  RECORDING_STOP_RECONCILIATION_ENABLED: "true"
+  RECORDING_PAUSE_RESUME_RECONCILIATION_ENABLED: "true"
+  # RabbitMQ는 운영 위치를 BE 담당자와 정한 뒤 붙인다. 지금은 기본값(localhost)으로 연결에 실패하고 로그만 남는다(rabbit health는 꺼져 있다)
+
+# 비밀값: Parameter Store /meety/v3/staging/* (v3/scripts/staging-secrets.sh로 넣음)
+# BE는 DB_USERNAME, DB_READ_USERNAME을 읽고, Parameter Store는 DB_USER, DB_READ_USER 이름을 쓴다(V2와 같음)
+externalSecret:
+  enabled: true
+  version: "1"
+  data:
+    DB_NAME: /meety/v3/staging/db/DB_NAME
+    DB_USERNAME: /meety/v3/staging/db/DB_USER
+    DB_PASSWORD: /meety/v3/staging/db/DB_PASSWORD
+    DB_READ_USERNAME: /meety/v3/staging/db/DB_READ_USER
+    DB_READ_PASSWORD: /meety/v3/staging/db/DB_READ_PASSWORD
+    REDIS_PASSWORD: /meety/v3/staging/db/REDIS_PASSWORD
+    JWT_SECRET: /meety/v3/staging/be/JWT_SECRET
+    KAKAO_CLIENT_ID: /meety/v3/staging/be/KAKAO_CLIENT_ID
+    KAKAO_CLIENT_SECRET: /meety/v3/staging/be/KAKAO_CLIENT_SECRET
+    KAKAO_ADMIN_KEY: /meety/v3/staging/be/KAKAO_ADMIN_KEY
+    INTERNAL_API_KEY: /meety/v3/staging/be/INTERNAL_API_KEY

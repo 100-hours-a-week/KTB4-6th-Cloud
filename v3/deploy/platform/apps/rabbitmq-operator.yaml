@@ -1,0 +1,52 @@
+# RabbitMQ Cluster Operator + Messaging Topology Operator (10번 데이터 설계 2장, 4.3절, 이슈 #112)
+# 오퍼레이터만 설치한다. RabbitMQ 정의(RabbitmqCluster, Vhost, User, Permission)는 envs/<환경>/에 둔다.
+# wave 2: cert-manager(wave 1)가 먼저 있어야 웹훅 인증서(Issuer, Certificate)를 만든다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rabbitmq-operator
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/100-hours-a-week/KTB4-6th-Cloud.git
+    targetRevision: main
+    path: v3/deploy/platform/rabbitmq-operator
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rabbitmq-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # RabbitmqCluster CRD가 커서 client-side apply의 어노테이션 크기 한도(256KiB)를 넘는다
+      - ServerSideApply=true
+      # ignoreDifferences의 필드는 동기화할 때도 덮어쓰지 않는다
+      - RespectIgnoreDifferences=true
+  # caBundle은 cert-manager(cainjector)가 넣는다. Git에는 값이 없어 그대로 두면 계속 OutOfSync가 된다.
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      name: cluster-operator-mutating-webhook-configuration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      name: cluster-operator-validating-webhook-configuration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      name: messaging-topology-mutating-webhook-configuration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      name: messaging-topology-validating-webhook-configuration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle

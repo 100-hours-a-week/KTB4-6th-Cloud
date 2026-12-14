@@ -34,6 +34,8 @@ spec:
       namespace: cert-manager
     - server: https://kubernetes.default.svc
       namespace: mysql-operator
+    - server: https://kubernetes.default.svc
+      namespace: rabbitmq-system
     # 환경 Namespace의 LimitRange(6번 2.3절)를 platform이 만든다
     - server: https://kubernetes.default.svc
       namespace: prod

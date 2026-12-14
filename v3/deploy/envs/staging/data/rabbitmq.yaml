@@ -1,0 +1,142 @@
+# staging RabbitMQ 1개 (10번 데이터 설계 4.3절, 이슈 #112)
+# - RabbitMQ Cluster Operator(platform/rabbitmq-operator)가 RabbitmqCluster를 읽어 StatefulSet, Service, 관리자 계정을 만든다.
+#   Messaging Topology Operator가 Vhost, User, Permission을 RabbitMQ 안에 반영한다.
+# - Exchange, Queue, Binding은 BE가 기동할 때 선언한다(quorum queue, AiRabbitTopology.java). 여기서 정의하지 않는다.
+# - 접속 주소: meety-mq.staging.svc:5672, vhost meety
+#     BE: 계정 meety_be(RABBITMQ_* 환경 변수, envs/staging/be-api.yaml)
+#     AI: 계정 meety_ai(MEETY_RABBITMQ_URL, 4단계에 AI analysis 배포 때 연결)
+#   관리 화면(15672)은 공개하지 않고 v3/scripts/mq-ui.sh로 연다. 관리자 계정은 Secret meety-mq-default-user에 있다.
+# - 구축 때 정한 것(12-13, 12-14)
+#   - 1개(설계의 staging 1개). 그 Pod가 있는 노드가 멈추면 다시 뜰 때까지 MQ를 쓸 수 없다.
+#   - data 노드(m7g.medium) 자리가 빠듯해 요청을 CPU 200m, 메모리 1Gi(요청 = 한도)로 작게 둔다.
+#     12-14 기준 CPU 요청 여유는 2a 노드 340m, 2c 노드 90m라 2a에 뜨고, 디스크(EBS)가 2a에 묶인다.
+#     메모리가 모자라면(flow control, OOM) 또는 data 노드에 무엇을 더 올릴 때 노드를 m7g.large로 올린다.
+#   - 디스크 2Gi(gp3, Retain). 메시지는 처리되면 지워지고, MQ는 백업하지 않는다(10번 5장).
+#   - ACK 타임아웃(consumer-timeout) Policy는 넣지 않는다(기본 30분). 화자 분리 소요 시간을 측정한 뒤 4단계에 정한다.
+# - 종료 대기: 오퍼레이터 기본값은 1주(604800초)다. preStop 훅이 "다른 노드에 quorum queue 복제본이 생길 때까지" 기다리는데,
+#   1개뿐이라 그런 노드가 없어 클러스터를 끌 때 노드 비우기가 멈춘다. staging은 60초로 줄인다.
+apiVersion: rabbitmq.com/v1beta1
+kind: RabbitmqCluster
+metadata:
+  name: meety-mq
+  namespace: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  # 오퍼레이터 2.23.3 기본 이미지(4.3.4)와 같은 4.3 계열의 최신 패치로 고정한다
+  image: rabbitmq:4.3.8-management
+  terminationGracePeriodSeconds: 60
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1Gi
+    limits:
+      memory: 1Gi
+  persistence:
+    storageClassName: gp3
+    storage: 2Gi
+  tolerations:
+    - key: worker-group
+      operator: Equal
+      value: data
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: worker-group
+                operator: In
+                values:
+                  - data
+  override:
+    statefulSet:
+      spec:
+        template:
+          spec:
+            priorityClassName: meety-staging
+            # 오퍼레이터 검증상 필수 항목이다. 비워 두면 오퍼레이터가 만든 컨테이너를 그대로 쓴다
+            containers: []
+---
+# vhost: Exchange, Queue를 묶는 공간. BE와 AI가 함께 쓴다
+apiVersion: rabbitmq.com/v1beta1
+kind: Vhost
+metadata:
+  name: meety-mq-vhost
+  namespace: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  name: meety
+  rabbitmqClusterReference:
+    name: meety-mq
+---
+# BE 계정. 비밀번호는 Secret mq-user-be(externalsecrets.yaml, username/password 키)에서 읽는다
+apiVersion: rabbitmq.com/v1beta1
+kind: User
+metadata:
+  name: meety-mq-user-be
+  namespace: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  tags: []
+  rabbitmqClusterReference:
+    name: meety-mq
+  importCredentialsSecret:
+    name: mq-user-be
+---
+# AI 계정
+apiVersion: rabbitmq.com/v1beta1
+kind: User
+metadata:
+  name: meety-mq-user-ai
+  namespace: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  tags: []
+  rabbitmqClusterReference:
+    name: meety-mq
+  importCredentialsSecret:
+    name: mq-user-ai
+---
+# BE 권한: 만들기(configure), 넣기(write), 꺼내기(read) 모두. BE가 Exchange, Queue를 선언하고 요청을 넣고 결과를 꺼낸다
+apiVersion: rabbitmq.com/v1beta1
+kind: Permission
+metadata:
+  name: meety-mq-permission-be
+  namespace: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  vhost: meety
+  userReference:
+    name: meety-mq-user-be
+  permissions:
+    configure: ".*"
+    write: ".*"
+    read: ".*"
+  rabbitmqClusterReference:
+    name: meety-mq
+---
+# AI 권한: 만들기 없음, 넣기는 결과 Exchange만, 꺼내기는 요청 Queue 5개만 (AI PR#163, ADR-0016 기준. 바뀌면 맞춰 고친다)
+# - AI는 Exchange, Queue를 선언하지 않고 이름으로만 참조한다(consumer.py, ensure=False)
+apiVersion: rabbitmq.com/v1beta1
+kind: Permission
+metadata:
+  name: meety-mq-permission-ai
+  namespace: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  vhost: meety
+  userReference:
+    name: meety-mq-user-ai
+  permissions:
+    configure: "^$"
+    write: "^meety\\.ai\\.response$"
+    read: "^meety\\.ai\\.(summary|diarization|metric|chat|speaker-embedding)\\.request$"
+  rabbitmqClusterReference:
+    name: meety-mq

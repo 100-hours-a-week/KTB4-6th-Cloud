@@ -68,13 +68,19 @@ env:
   AUTH_ACCESS_TOKEN_COOKIE_NAME: staging_accessToken
   RECORDING_STOP_RECONCILIATION_ENABLED: "true"
   RECORDING_PAUSE_RESUME_RECONCILIATION_ENABLED: "true"
-  # RabbitMQ는 운영 위치를 BE 담당자와 정한 뒤 붙인다. 지금은 기본값(localhost)으로 연결에 실패하고 로그만 남는다(rabbit health는 꺼져 있다)
+  # RabbitMQ: 클러스터 안 1개(envs/staging/data/rabbitmq.yaml), BE 계정 meety_be, vhost meety
+  # rabbit health는 아직 꺼져 있다. 연결을 확인한 뒤 다음 PR에서 readiness에 넣는다(MQ가 없을 때 be-api까지 빠지지 않게)
+  RABBITMQ_HOST: meety-mq.staging.svc
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_VHOST: meety
+  RABBITMQ_USERNAME: meety_be
 
 # 비밀값: Parameter Store /meety/v3/staging/* (v3/scripts/staging-secrets.sh로 넣음)
 # BE는 DB_USERNAME, DB_READ_USERNAME을 읽고, Parameter Store는 DB_USER, DB_READ_USER 이름을 쓴다(V2와 같음)
 externalSecret:
   enabled: true
-  version: "1"
+  # 2: RABBITMQ_PASSWORD 추가(#112)
+  version: "2"
   data:
     DB_NAME: /meety/v3/staging/db/DB_NAME
     DB_USERNAME: /meety/v3/staging/db/DB_USER
@@ -87,3 +93,4 @@ externalSecret:
     KAKAO_CLIENT_SECRET: /meety/v3/staging/be/KAKAO_CLIENT_SECRET
     KAKAO_ADMIN_KEY: /meety/v3/staging/be/KAKAO_ADMIN_KEY
     INTERNAL_API_KEY: /meety/v3/staging/be/INTERNAL_API_KEY
+    RABBITMQ_PASSWORD: /meety/v3/staging/mq/RABBITMQ_PASSWORD

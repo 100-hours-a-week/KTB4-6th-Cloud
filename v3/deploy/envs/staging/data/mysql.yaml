@@ -10,7 +10,8 @@
 #   - MySQL 8.4, 디스크 10Gi(gp3, Retain), 버전 자동 변경 끔(이미지는 이 파일에 적은 버전으로 고정)
 # - data 노드(m7g.medium)는 노드당 Pod 4자리, CPU 760m가 남는다. 모든 컨테이너에 요청값을 적는다.
 #   적지 않으면 LimitRange가 컨테이너마다 CPU 250m, 메모리 512Mi를 붙여 노드에 들어가지 않는다.
-#   Orchestrator, HAProxy Pod는 사이드카(mysql-monit)도 같은 resources를 쓰므로 Pod 요청값은 적은 값의 2배다.
+#   Orchestrator Pod는 사이드카(mysql-monit)도 같은 resources를 써서 Pod 요청값은 적은 값의 2배다.
+#   HAProxy Pod의 사이드카는 sidecarResources에 따로 적는다(오퍼레이터 1.2.0부터. 적지 않으면 LimitRange 값이 붙는다, 12-14 확인).
 apiVersion: ps.percona.com/v1
 kind: PerconaServerMySQL
 metadata:
@@ -107,6 +108,14 @@ spec:
           memory: 128Mi
         limits:
           memory: 256Mi
+      # 사이드카 mysql-monit(Primary 위치 확인). 12-14 실사용 CPU 1m, 메모리 4Mi
+      sidecarResources:
+        mysql-monit:
+          requests:
+            cpu: 20m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
     router:
       enabled: false
 

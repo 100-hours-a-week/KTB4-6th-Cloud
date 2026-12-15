@@ -10,3 +10,19 @@ tolerations:
     operator: Equal
     value: platform
     effect: NoSchedule
+
+# 2개를 반드시 다른 platform 노드에 둔다(12-14 결정). 차트 기본값에는 배치 규칙이 없어
+# 켤 때 먼저 Ready가 된 노드 하나에 둘 다 올라갔다(12-14, 12-15).
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: metrics-server
+        topologyKey: kubernetes.io/hostname
+# 노드가 2대뿐이라 새 Pod를 먼저 띄울 자리가 없다. 하나를 먼저 내리고 새로 띄운다(기본 25%는 2개 중 0개를 내려 멈춘다)
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1

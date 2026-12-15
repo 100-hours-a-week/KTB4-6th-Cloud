@@ -11,7 +11,9 @@
 #   - data 노드(m7g.medium) 자리가 빠듯해 요청을 CPU 200m, 메모리 1Gi(요청 = 한도)로 작게 둔다.
 #     12-14 기준 CPU 요청 여유는 2a 노드 340m, 2c 노드 90m라 2a에 뜨고, 디스크(EBS)가 2a에 묶인다.
 #     메모리가 모자라면(flow control, OOM) 또는 data 노드에 무엇을 더 올릴 때 노드를 m7g.large로 올린다.
-#   - 디스크 2Gi(gp3, Retain). 메시지는 처리되면 지워지고, MQ는 백업하지 않는다(10번 5장).
+#   - 디스크 5Gi(gp3, Retain). 메시지는 처리되면 지워지고, MQ는 백업하지 않는다(10번 5장).
+#     오퍼레이터가 넣는 disk_free_limit.absolute = 2GB(여유가 이보다 적으면 발행을 막음)를 그대로 두고 쓸 공간 약 3GB를 남긴다.
+#     12-14 처음에 2Gi로 두었다가 여유가 이 기준 바로 위라서 늘렸다. EBS는 늘릴 수만 있고 줄일 수 없다.
 #   - ACK 타임아웃(consumer-timeout) Policy는 넣지 않는다(기본 30분). 화자 분리 소요 시간을 측정한 뒤 4단계에 정한다.
 # - 종료 대기: 오퍼레이터 기본값은 1주(604800초)다. preStop 훅이 "다른 노드에 quorum queue 복제본이 생길 때까지" 기다리는데,
 #   1개뿐이라 그런 노드가 없어 클러스터를 끌 때 노드 비우기가 멈춘다. staging은 60초로 줄인다.
@@ -35,7 +37,7 @@ spec:
       memory: 1Gi
   persistence:
     storageClassName: gp3
-    storage: 2Gi
+    storage: 5Gi
   tolerations:
     - key: worker-group
       operator: Equal

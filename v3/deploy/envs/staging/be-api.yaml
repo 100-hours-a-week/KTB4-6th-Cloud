@@ -69,7 +69,9 @@ env:
   RECORDING_STOP_RECONCILIATION_ENABLED: "true"
   RECORDING_PAUSE_RESUME_RECONCILIATION_ENABLED: "true"
   # RabbitMQ: 클러스터 안 1개(envs/staging/data/rabbitmq.yaml), BE 계정 meety_be, vhost meety
-  # rabbit health는 아직 꺼져 있다. 연결을 확인한 뒤 다음 PR에서 readiness에 넣는다(MQ가 없을 때 be-api까지 빠지지 않게)
+  # rabbit health는 readiness에 넣지 않는다(6번 6.1절: probe는 외부 의존을 보지 않는다, 12-15 결정).
+  #   넣으면 MQ 1개가 멈출 때 be-api Pod가 모두 Service에서 빠져 MQ와 무관한 API까지 멈춘다.
+  #   MQ 계정, 비밀번호가 틀리면 BE는 기동할 때 종료된다(연결 실패는 경고만 남기고 계속 실행, 12-14 확인).
   RABBITMQ_HOST: meety-mq.staging.svc
   RABBITMQ_PORT: "5672"
   RABBITMQ_VHOST: meety

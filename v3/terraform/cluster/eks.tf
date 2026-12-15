@@ -83,11 +83,22 @@ module "eks" {
       most_recent = false
     }
     # platform 노드의 taint를 견디도록 toleration을 넣는다. 없으면 Pending이 된다.
+    # 2개를 반드시 다른 platform 노드에 둔다(12-14 결정). 애드온 기본값은 "되도록 다른 노드"(preferred)라
+    # 켤 때 먼저 Ready가 된 노드 하나에 둘 다 올라갔다(12-14, 12-15). affinity를 적으면 기본 affinity를 대체한다.
+    # 배포 전략이 maxUnavailable 1이라 노드 2대에서도 업데이트가 멈추지 않는다(12-15 확인).
     coredns = {
       most_recent = false
       configuration_values = jsonencode({
         nodeSelector = { "worker-group" = "platform" }
         tolerations  = [{ key = "worker-group", operator = "Equal", value = "platform", effect = "NoSchedule" }]
+        affinity = {
+          podAntiAffinity = {
+            requiredDuringSchedulingIgnoredDuringExecution = [{
+              labelSelector = { matchLabels = { "k8s-app" = "kube-dns" } }
+              topologyKey   = "kubernetes.io/hostname"
+            }]
+          }
+        }
       })
     }
     aws-ebs-csi-driver = {
@@ -96,10 +107,19 @@ module "eks" {
         role_arn        = module.ebs_csi_pod_identity.iam_role_arn
         service_account = "ebs-csi-controller-sa"
       }]
+      # controller 2개도 coredns와 같이 반드시 다른 platform 노드에 둔다
       configuration_values = jsonencode({
         controller = {
           nodeSelector = { "worker-group" = "platform" }
           tolerations  = [{ key = "worker-group", operator = "Equal", value = "platform", effect = "NoSchedule" }]
+          affinity = {
+            podAntiAffinity = {
+              requiredDuringSchedulingIgnoredDuringExecution = [{
+                labelSelector = { matchLabels = { app = "ebs-csi-controller" } }
+                topologyKey   = "kubernetes.io/hostname"
+              }]
+            }
+          }
         }
       })
     }

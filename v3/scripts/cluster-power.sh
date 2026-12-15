@@ -5,8 +5,8 @@
 # 꺼 둔 상태에서 terraform/cluster를 apply하면 크기가 코드 값으로 돌아가 일부만 켜지므로, apply 전에 on을 먼저 실행한다.
 #
 # 사용: ./cluster-power.sh <on|off|status> [--profile 프로필]
-#   on      NAT → bastion → 노드 그룹 순서로 켜고, 노드가 Ready가 되면 Karpenter와 Argo CD 컨트롤러를 되살린다.
-#           그 뒤 MySQL(비동기 복제)이 Primary 2개로 갈라졌는지 확인하고 고친다
+#   on      NAT → bastion → 노드 그룹 순서로 켜고, 노드 그룹 노드가 Ready가 되면 한 platform 노드에 몰린 관리 도구를 다시 배치하고
+#           Karpenter와 Argo CD 컨트롤러를 되살린다. 그 뒤 MySQL(비동기 복제)이 Primary 2개로 갈라졌는지 확인하고 고친다
 #   off     Argo CD 컨트롤러, Karpenter, MySQL Orchestrator 정지 → 모든 노드 비우기(PDB 확인 없이)
 #           → Karpenter 노드 → 노드 그룹 → bastion → NAT 순서로 끈다
 #   status  노드 그룹, ASG 크기와 실행 중인 EC2를 보여준다
@@ -34,6 +34,19 @@ ORC_RESTORE=$(cat <<'EOF'
 kubectl get perconaservermysql -A \
   -o jsonpath='{range .items[?(@.spec.orchestrator.enabled==true)]}{.metadata.namespace} {.metadata.name} {.spec.orchestrator.size}{"\n"}{end}' |
   while read -r ns name size; do kubectl -n "$ns" scale statefulset "$name-orc" --replicas="$size"; done
+EOF
+)
+
+# 켤 때 platform 노드 2대 중 먼저 Ready가 된 노드에 관리 도구가 몰린다(12-14, 12-15 한 노드 29/29, 다른 노드 7/29).
+# 스케줄러는 Pod를 처음 놓을 때만 자리를 고르고 나중에 옮기지 않는다. 두 노드가 모두 Ready가 된 뒤 platform 노드에 두는
+# Deployment를 다시 시작해 빈 노드로 나눈다. 2개씩 띄우는 도구는 "반드시 다른 노드" 규칙이 있어(eks.tf, values/) 처음부터 나뉜다.
+# 실패해도 켜기는 계속한다(몰린 채로도 동작은 한다).
+PLATFORM_REBALANCE=$(cat <<'EOF'
+deps=$(kubectl get deployments -A -o go-template='{{range $d := .items}}{{with $d.spec.template.spec.nodeSelector}}{{if eq (or (index . "worker-group") "") "platform"}}{{$d.metadata.namespace}}/{{$d.metadata.name}}{{"\n"}}{{end}}{{end}}{{end}}')
+echo "platform 노드의 Deployment $(echo "$deps" | grep -c /)개를 다시 시작합니다"
+for d in $deps; do kubectl -n "${d%%/*}" rollout restart deployment "${d#*/}" >/dev/null; done
+for d in $deps; do kubectl -n "${d%%/*}" rollout status deployment "${d#*/}" --timeout=300s >/dev/null || echo "다시 시작이 끝나지 않았습니다: $d"; done
+for n in $(kubectl get nodes -l worker-group=platform -o name); do echo "${n#node/} Pod $(kubectl get pods -A --field-selector spec.nodeName=${n#node/} --no-headers | wc -l)개"; done
 EOF
 )
 
@@ -231,13 +244,18 @@ fi
     for ng in $ngs; do wait_asg "$(ng_asg "$ng")" "$(ng_on_size "$ng")"; done
     # off에서 멈춘 Karpenter, Argo CD 컨트롤러, MySQL Orchestrator를 되살린다. 이미 떠 있으면 그대로다.
     # Argo CD 컨트롤러가 뜨면 나머지는 Git 상태로 다시 맞춘다. Orchestrator는 CR의 수로 직접 되살린다(ORC_RESTORE).
-    echo "노드가 Ready가 되면 Karpenter, Argo CD 컨트롤러, MySQL Orchestrator를 되살립니다"
+    echo "노드 그룹 노드가 Ready가 되면 관리 도구를 다시 배치하고 Karpenter, Argo CD 컨트롤러, MySQL Orchestrator를 되살립니다"
     # InService여도 노드가 아직 클러스터에 등록되지 않았을 수 있다. 등록 전에 kubectl wait를 부르면
     # 'no matching resources found'로 실패하므로(12-12 발생) 노드 수가 찰 때까지 먼저 기다린다.
+    # 노드 그룹 노드만 센다(label eks.amazonaws.com/nodegroup). 끌 때 지운 Karpenter 노드는 Karpenter가 다시 떠서
+    # 정리할 때까지 NotReady로 남아 있어, 전체 노드를 기다리면 10분 뒤 실패한다(12-14, 12-15 발생).
     want=0; for ng in $ngs; do want=$((want + $(ng_on_size "$ng"))); done
-    run_on_bastion 900 "
-for _ in \$(seq 1 60); do [ \"\$(kubectl get nodes --no-headers 2>/dev/null | wc -l)\" -ge $want ] && break; sleep 10; done
-kubectl wait --for=condition=Ready nodes --all --timeout=600s
+    run_on_bastion 1500 "
+ng=eks.amazonaws.com/nodegroup
+for _ in \$(seq 1 60); do [ \"\$(kubectl get nodes -l \$ng --no-headers 2>/dev/null | wc -l)\" -ge $want ] && break; sleep 10; done
+kubectl wait --for=condition=Ready nodes -l \$ng --timeout=600s
+( $PLATFORM_REBALANCE
+) || echo '관리 도구 다시 배치에 실패했습니다. 켜기는 계속합니다'
 kubectl -n kube-system scale deployment karpenter --replicas=$KARPENTER_REPLICAS
 kubectl -n argocd scale statefulset argocd-application-controller --replicas=$ARGOCD_CONTROLLER_REPLICAS
 $ORC_RESTORE

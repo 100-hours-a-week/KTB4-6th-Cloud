@@ -134,6 +134,10 @@ module "eks" {
       ami_type       = "AL2023_ARM_64_STANDARD"
       instance_types = [var.platform_instance_type]
 
+      # AMI는 locals.tf의 고정 버전을 쓴다
+      use_latest_ami_release_version = false
+      ami_release_version            = local.node_ami_release_version
+
       min_size     = 2
       max_size     = 2
       desired_size = 2
@@ -172,6 +176,10 @@ module "eks" {
       ami_type       = "AL2023_ARM_64_STANDARD"
       instance_types = [var.data_instance_type]
       capacity_type  = "ON_DEMAND"
+
+      # AMI는 locals.tf의 고정 버전을 쓴다
+      use_latest_ami_release_version = false
+      ami_release_version            = local.node_ami_release_version
 
       min_size     = 1
       max_size     = 1

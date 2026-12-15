@@ -19,4 +19,9 @@ locals {
 
   # AZ 이름의 마지막 글자(a, c)로 리소스 이름을 구분한다
   az_suffix = { for az in var.azs : az => substr(az, -1, 1) }
+
+  # 관리형 노드 그룹(platform, data)의 AMI 버전. 모듈 기본값은 "항상 최신"이라 AWS가 새 AMI를 내면
+  # 다른 변경의 plan에 노드 교체가 끌려 들어온다(12-15 애드온 변경 때 발생). 노드 교체는 데이터 Pod를 재시작하므로
+  # 버전을 고정하고 올릴 때만 바꾼다. Karpenter 노드(deploy/platform/nodepools/ec2nodeclass.yaml, al2023@v20261119)와 날짜를 맞춘다.
+  node_ami_release_version = "1.36.5-20261119"
 }
